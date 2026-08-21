@@ -8,6 +8,8 @@ table de sensibilite prix x revenus stabilises.
 """
 from dataclasses import dataclass, field
 
+from . import valuation
+
 
 @dataclass(frozen=True)
 class DealInputs:
@@ -208,19 +210,12 @@ def _snapshot(d: DealInputs, year: int, mortgage_principal: float,
               mortgage_payment: float, vtb_payment: float) -> DealSnapshot:
     revenue = d.gross_annual_revenue * (1 + d.annual_rent_growth) ** (year - 1)
     effective = revenue * (1 - d.vacancy_rate)
-    if d.annual_expenses is not None:
-        base_expenses = d.annual_expenses
-    else:
-        ratio_based = d.gross_annual_revenue * d.expense_ratio
-        # Si on connait les taxes: taxes + (ratio - ~15%) × revenus pour le
-        # reste (entretien, assurance, services, etc.). Le ~15% correspond a
-        # la part typique des taxes dans le budget d'un multilog QC.
-        if d.known_taxes is not None:
-            non_tax_ratio = max(0.10, d.expense_ratio - 0.15)
-            base_expenses = d.known_taxes + d.gross_annual_revenue * non_tax_ratio
-            base_expenses = max(base_expenses, ratio_based * 0.7)  # plancher
-        else:
-            base_expenses = ratio_based
+    # Depenses de base (annee de reference) via la source unique dans
+    # valuation.py — garantit que le NOI annee 1 de la projection == le NOI
+    # utilise par la section Valorisation. Ne PAS reimplementer ici.
+    base_expenses = valuation.estimate_base_expenses(
+        d.gross_annual_revenue, d.expense_ratio, d.known_taxes, d.annual_expenses
+    )
     expenses = base_expenses * (1 + d.annual_expense_growth) ** (year - 1)
     noi = effective - expenses
     annual_cf = noi - mortgage_payment - vtb_payment

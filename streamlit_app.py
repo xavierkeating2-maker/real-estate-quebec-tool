@@ -23,7 +23,7 @@ from qc_screener.geo import haversine_km
 from qc_screener.lepine import compute_metrics, screen
 from qc_screener.market import estimate_market_revenue
 from qc_screener.models import Listing
-from qc_screener import regions as regions_mod, registre_foncier, schl
+from qc_screener import regions as regions_mod, registre_foncier, schl, valuation
 
 DB_PATH = Path("data/screener.db")
 
@@ -69,6 +69,25 @@ def load_listings() -> pd.DataFrame:
             continue
         m = compute_metrics(L, crit)
         v = screen(L, crit)
+        # ── Valorisation (hypothèses standardisées, cohérentes catalogue) ──
+        # Ratio de dépenses par nb de logts + âge; vacance forfaitaire 5 %;
+        # plancher taxes si connues. Sert au « cap implicite » et à la valeur
+        # fondamentale de cohorte. Le NOI vient de la source unique (valuation).
+        std_exp_ratio, _ = estimate_expense_ratio(L.units, L.year_built)
+        std_taxes = (L.municipal_tax or 0) + (L.school_tax or 0) or None
+        std_noi = (
+            valuation.estimate_noi(
+                L.annual_gross_revenue, 0.05, std_exp_ratio, std_taxes
+            )
+            if (L.annual_gross_revenue and L.annual_gross_revenue > 0) else None
+        )
+        implied_cap = valuation.implied_cap_rate(
+            L.asking_price, L.annual_gross_revenue, 0.05, std_exp_ratio, std_taxes
+        )
+        rev_per_door = (
+            L.annual_gross_revenue / L.units
+            if (L.annual_gross_revenue and L.units) else None
+        )
         records.append({
             "source": source,
             "source_id": L.source_id,
@@ -111,9 +130,121 @@ def load_listings() -> pd.DataFrame:
             "date_posted": L.date_posted,
             "is_active": bool(is_active) if is_active is not None else True,
             "last_seen_at": last_seen_at,
+            "std_noi": std_noi,
+            "implied_cap": implied_cap,
+            "unit_bucket": valuation.unit_bucket(L.units),
+            "rev_per_door": rev_per_door,
         })
     df = pd.DataFrame(records)
+    if df.empty:
+        return df
+    df = _attach_fundamental_value(df)
     return df
+
+
+# Plafond de revenus/porte pour exclure les immeubles mixtes (commercial +
+# résidentiel) du calcul de cohorte : > 42 000 $/porte/an (≈ 3 500 $/mois) est
+# atypique pour du résidentiel québécois et fausse le cap médian.
+_MAX_RESID_REV_PER_DOOR = 42_000
+
+
+def _attach_fundamental_value(df: pd.DataFrame) -> pd.DataFrame:
+    """Ajoute cohort_cap (médiane du cap implicite par région×tranche),
+    fundamental_value (NOI std / cohort_cap) et val_vs_price (%).
+
+    Le benchmark n'utilise que des annonces « propres » : cap implicite dans
+    les bornes de plausibilité et revenus/porte résidentiels (pas de mixte).
+    Médiane robuste; retombe sur la région, puis la province, si la cohorte
+    région×tranche est mince (< 8 obs).
+    """
+    clean = df[
+        df["implied_cap"].notna()
+        & df["rev_per_door"].notna()
+        & (df["rev_per_door"] <= _MAX_RESID_REV_PER_DOOR)
+    ]
+
+    def _median_caps(sub: pd.DataFrame) -> float | None:
+        stats = valuation.cap_stats(sub["implied_cap"].tolist())
+        return stats.median if stats else None
+
+    prov_cap = _median_caps(clean)
+    region_cap = {
+        reg: _median_caps(sub) for reg, sub in clean.groupby("region", dropna=True)
+    }
+    MIN_COHORT = 8
+    cohort_cap: dict[tuple, float] = {}
+    cohort_n: dict[tuple, int] = {}
+    for key, sub in clean.groupby(["region", "unit_bucket"], dropna=True):
+        cohort_n[key] = len(sub)
+        if len(sub) >= MIN_COHORT:
+            cohort_cap[key] = _median_caps(sub)
+
+    def _cap_for(row) -> tuple[float | None, str | None, str | None]:
+        reg, bucket = row.get("region"), row.get("unit_bucket")
+        key = (reg, bucket)
+        if key in cohort_cap and cohort_cap[key]:
+            return cohort_cap[key], f"{reg} · {bucket} lgt (n={cohort_n[key]})", "cohorte"
+        if reg in region_cap and region_cap[reg]:
+            return region_cap[reg], f"{reg} (toutes tailles)", "région"
+        if prov_cap:
+            return prov_cap, "Québec (toutes)", "province"
+        return None, None, None
+
+    caps, labels, tiers, fvals, vvp = [], [], [], [], []
+    for _, row in df.iterrows():
+        cap, label, tier = _cap_for(row)
+        caps.append(cap)
+        labels.append(label)
+        tiers.append(tier)
+        fv = (
+            valuation.direct_cap_value(row["std_noi"], cap)
+            if (cap and pd.notna(row["std_noi"])) else None
+        )
+        fvals.append(fv)
+        price = row.get("asking_price")
+        vvp.append(
+            (fv / price - 1) if (fv and price and price > 0) else None
+        )
+    df["cohort_cap"] = caps
+    df["cohort_cap_label"] = labels
+    df["cohort_cap_tier"] = tiers
+    df["fundamental_value"] = fvals
+    df["val_vs_price"] = vvp
+    return df
+
+
+def cohort_subset(df: pd.DataFrame, region, bucket, min_n: int = 8):
+    """Sous-ensemble « propre » de la cohorte région×tranche pour les stats de
+    valorisation (même filtre que le benchmark : cap calculable + revenus/porte
+    résidentiels). Retombe sur région puis province si < min_n obs.
+    """
+    base = df[
+        df["implied_cap"].notna()
+        & df["rev_per_door"].notna()
+        & (df["rev_per_door"] <= _MAX_RESID_REV_PER_DOOR)
+    ]
+    if region and bucket:
+        sub = base[(base["region"] == region) & (base["unit_bucket"] == bucket)]
+        if len(sub) >= min_n:
+            return sub, "cohorte"
+    if region:
+        sub = base[base["region"] == region]
+        if len(sub) >= min_n:
+            return sub, "région"
+    return base, "province"
+
+
+def cohort_median(sub: pd.DataFrame, col: str, lo=None, hi=None):
+    """Médiane robuste d'une colonne de cohorte, bornée à [lo, hi] pour écarter
+    les valeurs aberrantes. None si vide."""
+    s = sub[col].dropna()
+    if lo is not None:
+        s = s[s >= lo]
+    if hi is not None:
+        s = s[s <= hi]
+    if s.empty:
+        return None
+    return float(s.median())
 
 
 @st.cache_data(ttl=60)
@@ -308,6 +439,11 @@ with tab_annonces:
     price_max = float(df["asking_price"].max() or 0)
     f_price = f3.slider("Prix max ($)", 0.0, price_max, price_max, step=50000.0)
     only_eval = f4.checkbox("Seulement avec évaluation municipale", value=False)
+    only_cheap = f4.checkbox(
+        "Sous le marché de cohorte", value=False,
+        help="Ne garder que les annonces dont le prix demandé est sous la valeur "
+             "au cap médian de leur cohorte (écart vs marché > 0).",
+    )
 
     mask = (
         df["source"].isin(f_src)
@@ -316,6 +452,8 @@ with tab_annonces:
     )
     if only_eval:
         mask &= df["price_to_eval"].notna()
+    if only_cheap:
+        mask &= df["val_vs_price"] > 0
     view = df[mask].copy().sort_values("price_to_eval")
 
     st.caption(f"{len(view)} annonces correspondent aux filtres")
@@ -334,7 +472,8 @@ with tab_annonces:
     cols = [
         "source", "source_id", "city", "distance_km", "units", "year_built",
         "asking_price", "drop_pct", "municipal_evaluation", "price_to_eval",
-        "annual_gross_revenue", "mrb", "cf_per_door_month",
+        "annual_gross_revenue", "mrb", "implied_cap", "val_vs_price",
+        "cf_per_door_month",
         "taxes_total", "land_share", "date_posted", "status_badge", "url",
     ]
     st.dataframe(
@@ -352,6 +491,17 @@ with tab_annonces:
             "annual_gross_revenue": st.column_config.NumberColumn("Revenus an.", format="%.0f $"),
             "price_to_eval": st.column_config.NumberColumn("Prix/éval", format="%.2f"),
             "mrb": st.column_config.NumberColumn("MRB", format="%.1f"),
+            "implied_cap": st.column_config.NumberColumn(
+                "Cap impl.", format="percent",
+                help="Cap implicite au prix demandé (NOI standardisé / prix). "
+                     "Plus haut = moins cher pour ses revenus.",
+            ),
+            "val_vs_price": st.column_config.NumberColumn(
+                "Écart vs marché", format="percent",
+                help="Valeur au cap médian de la cohorte (région × taille) ÷ prix "
+                     "demandé − 1. Positif = sous le marché de cohorte. Signal "
+                     "RELATIF, pas une valeur transactionnelle.",
+            ),
             "cf_per_door_month": st.column_config.NumberColumn("CF/porte/mois", format="%.0f $"),
             "taxes_total": st.column_config.NumberColumn("Taxes/an", format="%.0f $"),
             "land_share": st.column_config.NumberColumn("% Terrain", format="percent"),
@@ -519,13 +669,23 @@ with tab_aubaines:
     st.subheader(f"Top {n_show}")
     st.dataframe(
         view[["source_id", "city", "units", "asking_price", "municipal_evaluation",
-              "price_to_eval", "mrb", "cf_per_door_month", "url"]],
+              "price_to_eval", "mrb", "implied_cap", "val_vs_price",
+              "cf_per_door_month", "url"]],
         column_config={
             "url": st.column_config.LinkColumn("URL"),
             "asking_price": st.column_config.NumberColumn("Prix", format="%.0f $"),
             "municipal_evaluation": st.column_config.NumberColumn("Éval", format="%.0f $"),
             "price_to_eval": st.column_config.NumberColumn("Prix/éval", format="%.2f"),
             "mrb": st.column_config.NumberColumn("MRB", format="%.1f"),
+            "implied_cap": st.column_config.NumberColumn(
+                "Cap impl.", format="percent",
+                help="Cap implicite au prix demandé (NOI standardisé / prix).",
+            ),
+            "val_vs_price": st.column_config.NumberColumn(
+                "Écart vs marché", format="percent",
+                help="Valeur au cap médian de cohorte ÷ prix − 1. Positif = sous "
+                     "le marché de cohorte. Signal relatif.",
+            ),
             "cf_per_door_month": st.column_config.NumberColumn("CF/porte/mois", format="%.0f $"),
         },
         hide_index=True,
@@ -890,6 +1050,182 @@ with tab_analyse:
             r2.metric("Rendement total 5 ans", fmt_pct(res.five_year_total_return))
             r3.metric("Avoir net An.5", fmt_money(res.year_5.equity))
 
+            # ─────────────────────────  Valorisation  ─────────────────────────
+            st.divider()
+            st.subheader("🏷️ Valorisation")
+            subj_noi = res.year_1.noi  # NOI stabilisé — mêmes hypothèses que la projection
+            cohort_sub, cohort_tier = cohort_subset(
+                load_listings(), listing_row.get("region"), listing_row.get("unit_bucket")
+            )
+            caps_pop = [
+                c for c in cohort_sub["implied_cap"].tolist()
+                if c is not None and valuation.CAP_MIN <= c <= valuation.CAP_MAX
+            ]
+            cstats = valuation.cap_stats(caps_pop)
+
+            st.markdown("**1 · Valeur fondamentale — capitalisation du revenu**")
+            st.caption(
+                f"NOI stabilisé (mêmes hypothèses que la projection) : "
+                f"**{fmt_money(subj_noi)}/an**. Rappel : la valeur par cap est très "
+                "sensible au taux (±1 pt ≈ ±15-20 %) — d'où une fourchette."
+            )
+            if cstats:
+                cohort_label = (
+                    f"{listing_row.get('region')} · {listing_row.get('unit_bucket')} lgt"
+                    if cohort_tier == "cohorte"
+                    else (f"{listing_row.get('region')} (toutes tailles)"
+                          if cohort_tier == "région" else "Québec (toutes)")
+                )
+                v_med = valuation.direct_cap_value(subj_noi, cstats.median)
+                v_high = valuation.direct_cap_value(subj_noi, cstats.p25)  # cap bas → valeur haute
+                v_low = valuation.direct_cap_value(subj_noi, cstats.p75)
+                vc1, vc2, vc3 = st.columns(3)
+                vc1.metric(
+                    f"Valeur @ cap médian {fmt_pct(cstats.median)}",
+                    fmt_money(v_med),
+                    help=f"Cohorte : {cohort_label} (n={cstats.n})",
+                )
+                vc2.metric("Fourchette marché (p75→p25)",
+                           f"{fmt_money(v_low)} – {fmt_money(v_high)}")
+                subj_cap = listing_row.get("implied_cap")
+                if subj_cap is not None:
+                    prank = valuation.percentile_rank(subj_cap, caps_pop)
+                    vc3.metric(
+                        f"Cap implicite au prix demandé {fmt_pct(subj_cap)}",
+                        f"{prank:.0f}ᵉ pct" if prank is not None else "—",
+                        help="Percentile du cap de cette annonce dans sa cohorte "
+                             "(cap plus haut = moins cher). Hypothèses standardisées.",
+                    )
+                st.caption(
+                    f"⚠️ La fourchette marché est **cohérente avec les prix *demandés*** "
+                    f"de la cohorte {cohort_label} (cap médian {fmt_pct(cstats.median)}) — "
+                    "ce n'est **pas** une valeur transactionnelle. Au QC actuel les prix "
+                    "demandés sont chers (MRB médian élevé ⇒ caps bas), donc valoriser au "
+                    "cap médian ≈ reproduire le prix demandé. Pour un prix *discipliné*, "
+                    "fixe ton TGA cible ci-dessous."
+                )
+            else:
+                st.info("Cohorte insuffisante pour un cap de marché. Utilise le TGA cible.")
+
+            tc1, tc2 = st.columns([1, 2])
+            target_cap = tc1.number_input(
+                "TGA cible (%)", min_value=3.0, max_value=15.0, value=7.0, step=0.25,
+                help="Le rendement que TU exiges. Lépine vise ≥ 7 % en marché "
+                     "secondaire québécois (cf. onglet Méthode).",
+            ) / 100
+            v_target = valuation.direct_cap_value(subj_noi, target_cap)
+            if v_target:
+                disc = v_target / offer - 1 if offer else None
+                tc2.metric(
+                    f"Prix cible @ TGA {fmt_pct(target_cap)}",
+                    fmt_money(v_target),
+                    delta=(f"{disc*100:+.0f}% vs prix demandé" if disc is not None else None),
+                    delta_color="normal",
+                    help="Prix à payer pour obtenir ton rendement exigé sur le NOI "
+                         "stabilisé. En-dessous du prix demandé = l'annonce est chère "
+                         "pour ta cible.",
+                )
+
+            st.markdown("**2 · Valeur bancable — test de couverture (DSCR)**")
+            dc1, dc2, dc3 = st.columns(3)
+            dscr = dc1.number_input(
+                "DSCR cible", min_value=1.0, max_value=1.6, value=1.20, step=0.05,
+                help="Ratio NOI / service de dette exigé par le prêteur. ~1.10-1.20 "
+                     "résidentiel, ~1.20-1.30 commercial (5+ logts).",
+            )
+            v_bank = valuation.dscr_supported_value(
+                subj_noi, dscr, rate / 100, int(am_years), down_pct / 100
+            )
+            if v_bank:
+                bdisc = v_bank / offer - 1 if offer else None
+                dc2.metric(
+                    "Valeur bancable",
+                    fmt_money(v_bank),
+                    delta=(f"{bdisc*100:+.0f}% vs prix demandé" if bdisc is not None else None),
+                    help=f"Prix max finançable à MdF {down_pct:.0f} %, taux {rate:.2f} %, "
+                         f"amort {int(am_years)} ans, DSCR {dscr:.2f}.",
+                )
+                # Inversion : mise de fonds requise pour passer le DSCR au prix demandé.
+                k = valuation._annual_debt_constant(rate / 100, int(am_years))
+                max_loan = (subj_noi / dscr / k) if k > 0 else 0
+                req_down_pct = max(0.0, 1 - max_loan / offer) if offer else None
+                if req_down_pct is not None:
+                    dc3.metric(
+                        "MdF requise @ prix demandé",
+                        f"{req_down_pct*100:.0f} %",
+                        help="Mise de fonds minimale pour que le prêt passe le test "
+                             "DSCR au prix demandé (le reste doit être en comptant).",
+                    )
+
+            st.markdown("**3 · Comparables — multiplicateurs médians de la cohorte**")
+            comp_rows = []
+            listed_rev = listing_row.get("annual_gross_revenue")
+            comp_mrb = cohort_median(cohort_sub, "mrb", 3, 40)
+            if comp_mrb and listed_rev:
+                comp_rows.append(("MRB médian × revenus annoncés",
+                                  f"{comp_mrb:.1f} × {fmt_money(listed_rev)}",
+                                  comp_mrb * listed_rev))
+            comp_ppd = cohort_median(cohort_sub, "price_per_door", 1, None)
+            if comp_ppd and units:
+                comp_rows.append(("Prix/porte médian × logements",
+                                  f"{fmt_money(comp_ppd)} × {units}",
+                                  comp_ppd * units))
+            subj_eval = listing_row.get("municipal_evaluation")
+            comp_pte = cohort_median(cohort_sub, "price_to_eval", 0.3, 3)
+            if comp_pte and subj_eval:
+                comp_rows.append(("Prix/éval médian × évaluation",
+                                  f"{comp_pte:.2f} × {fmt_money(subj_eval)}",
+                                  comp_pte * subj_eval))
+            if comp_rows:
+                cdf = pd.DataFrame(
+                    [{"Comparable": n, "Calcul": c, "Valeur": v} for n, c, v in comp_rows]
+                )
+                st.dataframe(
+                    cdf,
+                    column_config={"Valeur": st.column_config.NumberColumn(format="%.0f $")},
+                    hide_index=True, use_container_width=True,
+                )
+            else:
+                st.caption("Pas assez de données de cohorte (revenus/éval) pour les comparables.")
+
+            # ── Réconciliation ──
+            st.markdown("**Réconciliation**")
+            recon = [("Prix demandé / d'offre", float(offer), 0.0)]
+            def _add(name, val):
+                if val:
+                    recon.append((name, float(val), val / offer - 1 if offer else 0.0))
+            if cstats:
+                _add(f"Cap médian cohorte ({fmt_pct(cstats.median)})",
+                     valuation.direct_cap_value(subj_noi, cstats.median))
+            _add(f"Prix cible @ TGA {fmt_pct(target_cap)}", v_target)
+            _add("Valeur bancable (DSCR)", v_bank)
+            for n, _c, v in comp_rows:
+                _add(n, v)
+            rdf = pd.DataFrame(
+                [{"Méthode": n, "Valeur": v, "Écart vs prix": e} for n, v, e in recon]
+            )
+            st.dataframe(
+                rdf,
+                column_config={
+                    "Valeur": st.column_config.NumberColumn(format="%.0f $"),
+                    "Écart vs prix": st.column_config.NumberColumn(format="percent"),
+                },
+                hide_index=True, use_container_width=True,
+            )
+            vals_only = [v for _, v, _ in recon[1:]]
+            if vals_only:
+                lo, hi = min(vals_only), max(vals_only)
+                mid = sorted(vals_only)[len(vals_only) // 2]
+                verdict = (
+                    "🟢 sous les estimations" if offer < lo
+                    else "🔴 au-dessus de toutes les estimations" if offer > hi
+                    else "🟡 dans la fourchette des estimations"
+                )
+                st.caption(
+                    f"Fourchette des méthodes : **{fmt_money(lo)} – {fmt_money(hi)}** "
+                    f"(médiane {fmt_money(mid)}). Prix demandé {fmt_money(offer)} → {verdict}."
+                )
+
             with st.expander("📊 Sensibilité prix × revenus stabilisés", expanded=False):
                 step_price = st.slider("Pas prix ($)", 5_000, 50_000, 25_000, step=5_000)
                 step_rev = st.slider("Pas revenus ($)", 1_000, 10_000, 3_000, step=1_000)
@@ -1074,6 +1410,40 @@ Le ratio entre prix demandé et évaluation municipale. **< 1.0** = sous l'éval
 **Balance de vente (vendor take-back)**
 Le vendeur finance une portion du prix d'achat. Permet de réduire la mise de fonds réelle
 et le service de la dette principale.
+
+---
+
+### Valorisation — les deux méthodes de Lépine
+
+L'Analyseur propose une section **Valorisation** qui reprend les deux grandes approches.
+
+**1. Valeur fondamentale (revenu) — capitalisation directe**
+`Valeur = NOI ÷ TGA`. Extrêmement sensible au taux (±1 pt de cap ≈ ±15-20 % de
+valeur), donc présentée en **fourchette**, jamais en point unique.
+- *Fourchette marché* : valeur aux caps p25/médiane/p75 de la **cohorte**
+  (région × taille). ⚠️ C'est cohérent avec les prix **demandés** de la
+  cohorte, pas une valeur transactionnelle : au QC actuel les prix demandés
+  sont chers (MRB médian ~19 à Montréal ⇒ caps demandés de ~3 %), donc
+  valoriser au cap médian ≈ reproduire le prix demandé. C'est un signal
+  **relatif** ("cette annonce est-elle chère pour sa classe ?").
+- *Prix cible @ TGA cible* : le prix à payer pour obtenir **ton** rendement
+  exigé (défaut 7 %, la cible Lépine). C'est le prix **discipliné** — souvent
+  bien sous le prix demandé, et c'est le message.
+- *Valeur bancable (DSCR)* : prix max qu'un prêteur finance sur ce NOI
+  (contrainte qui *lie* souvent en pratique), plus la mise de fonds requise
+  pour passer le test au prix demandé.
+
+**2. Comparables — multiplicateurs de cohorte**
+MRB médian, prix/porte médian et prix/éval médian de la cohorte appliqués au
+sujet. Une triangulation, pas une vérité.
+
+**Cap implicite & « Écart vs marché » (onglets Annonces / Aubaines)**
+Chaque annonce affiche son **cap implicite** au prix demandé (NOI standardisé ÷
+prix) et son **écart vs marché** (valeur au cap médian de cohorte ÷ prix − 1,
+positif = sous le marché). Toutes ces valeurs utilisent des **hypothèses
+standardisées** (ratio de dépenses par taille/âge, vacance 5 %, plancher taxes
+si connues) car `annual_expenses` n'est jamais divulgué — donc le cap est un
+outil de prix *relatif*, à valider avec les vrais états financiers du vendeur.
 
 ---
 
