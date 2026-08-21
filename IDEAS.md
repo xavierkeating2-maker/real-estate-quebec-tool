@@ -31,11 +31,25 @@ The nightly automates the daily pipeline (crawl → prune → extract → notify
 
 ### New tools / sources
 
-- **Scrape declared `annual_expenses` from listings** *(filed 2026-07-02)*
-  Prerequisite for empirical expense-ratio cohorts. Still 0/5173 listings have `annual_expenses` populated as of 2026-08-16 (only revenues + taxes). Centris + PD typically list "Dépenses totales" or "Dépenses annuelles" in the financial detail table; DuProprio less consistent. Once 100+ listings have it, `analyzer.estimate_expense_ratio` can add an empirical branch (median declared_expenses / declared_revenue by units×region cohort) with fallback to the current Lépine tiered defaults.
+- **Scrape declared `annual_expenses` from listings** ⭐ *(filed 2026-07-02, priority raised 2026-08-20)*
+  Prerequisite for empirical expense-ratio cohorts. Still 0/6171 listings have `annual_expenses` populated as of 2026-08-20 (only revenues + taxes). Centris + PD typically list "Dépenses totales" or "Dépenses annuelles" in the financial detail table; DuProprio less consistent. Once 100+ listings have it, `analyzer.estimate_expense_ratio` can add an empirical branch (median declared_expenses / declared_revenue by units×region cohort) with fallback to the current Lépine tiered defaults.
+  **Why this is now the highest-leverage source item (2026-08-20):** the new Valorisation section (commit `3aa52aa`) computes every cap rate — the cohort benchmark, "cap implicite", "écart vs marché" — from *estimated* NOI under a standardized expense ratio, because we have no real expenses. That makes the whole valuation a **relative** signal (rank within cohort), never an absolute/transactional one. Scraping real `annual_expenses` is the single change that upgrades it: `valuation.estimate_noi` already takes `annual_expenses` as its first-priority branch (revenue×ratio is only the fallback), so populated data flows straight through to a grounded NOI → a meaningful absolute cap and a real fundamental value. Do this before any further valuation polish. Pairs with "Empirical cap-rate benchmark" and "Underwriter-NOI normalization" below.
 
 - **StatCan / Teranet HPI for cleaner appreciation** *(filed 2026-07-02)*
   Current Registre foncier appreciation uses weighted band-midpoints (±1pp noise from the >500K band being unbounded). A cleaner alternative: pull the New Housing Price Index (StatCan Table 18-10-0205) or Teranet-NBC HPI by CMA. Would give a proper monthly HPI YoY per CMA. Adds ~1h of work for meaningfully lower noise. Only worth doing if the current signal proves too jumpy in practice.
+  **Cross-ref (2026-08-20):** appreciation also feeds the 5/10-yr projection and exit value in the Valorisation reconciliation — cleaner HPI tightens the IRR/exit numbers, not just the macro tab. Same ingestion pattern as the shipped SCHL tables (`schl.py`), so this slots in next to `rent_growth_estimate`/`vacancy_rate_estimate`.
+
+- **Empirical cap-rate benchmark (grounded, absolute)** *(filed 2026-08-20)*
+  Follow-on to the Valorisation section. Today `valuation.implied_cap_rate` / `cohort_cap` are computed on *asking* prices under standardized expense assumptions, so the cohort cap ≈ reproduces asking (Montréal median MRB ~19 ⇒ ~2.8% asking caps) — a relative ranking, not a market cap. Two independent upgrades to make it absolute: (a) once real `annual_expenses` land (above), the per-listing cap stops being a monotone transform of MRB and the cohort median becomes a genuine expense-grounded asking cap; (b) a **transaction** cap needs sold-price × revenue on the *same* property — see next item. Until (a) or (b), keep labeling it "signal relatif" as the UI already does.
+
+- **Transaction-cap benchmark — join Registre foncier sales to listing revenue** *(filed 2026-08-20)*
+  The only path to a *true* market cap rate (NOI ÷ actual sale price, not asking). Registre foncier has sale prices but no revenue; our listings have revenue but only asking. Join them on the property: match a sold record to its most recent listing by address/lot number + close date shortly after delist. Even a few hundred matches/yr would yield real transaction caps by region×size, which would (1) anchor the Valorisation "fundamental value" to something transactional and (2) quantify the asking-vs-sale gap (how much QC multiplexes actually trade below ask). Hard part is the address/lot fuzzy join; `registre_foncier.py` + `Listing.address`/`postal_code` are the raw material. High value, multi-day effort.
+
+- **Underwriter-NOI normalization (broker NOI vs real NOI)** *(filed 2026-08-20)*
+  Sellers quote NOI excluding management and capex reserves; Lépine underwrites *with* them. Add a normalization layer that, from declared revenue/expenses, produces an "underwriter NOI" = declared − (management % of EGI) − (per-door annual reserve), surfaced next to the seller's implied NOI in the Analyseur. Directly strengthens Valorisation: the gap between broker-NOI cap and underwriter-NOI cap is exactly the padding to negotiate out. Cheap once real `annual_expenses` exist; until then it's applied on top of the ratio estimate. Related to the mixed-use `market_undercounts` flag already in the Analyseur.
+
+- **Parse the *itemized* financial detail table, not just the total** *(filed 2026-08-20)*
+  Extension of the `annual_expenses` scrape: Centris/PD financial tables often break expenses into taxes / assurances / énergie / entretien / conciergerie / déneigement. Capturing the line items (not just "Dépenses totales") enables per-line sanity checks (e.g. flag when a seller's total omits insurance or management), a defensible NOI, and detection of understated operating costs. Store as a `dict` on `Listing` (mirrors the existing `characteristics` pattern). Do alongside the `annual_expenses` scrape since it's the same table.
 
 - **General assistant — the third tool** *(filed 2026-06-18)*
   Q&A surface that knows Lépine's method and the user's deal context. Useful once enough structured data flows through the screener and analyzer to ground answers.
@@ -46,6 +60,11 @@ The nightly automates the daily pipeline (crawl → prune → extract → notify
 ---
 
 ## ✅ Done
+
+### 2026-08-20
+
+- **Deal-analyzer — Valorisation section (fundamental + comps)** *(filed 2026-08-20, done 2026-08-20)*
+  New "🏷️ Valorisation" block in the Analyseur implementing Lépine's two valuation methods (commit `3aa52aa`). **(1) Fundamental / income:** direct-cap `V = NOI/TGA` shown as a *band* across the cohort's p25/median/p75 cap (region × unit-bucket), plus a "prix cible @ TGA cible" (default 7%) for the disciplined buy price, plus a DSCR "valeur bancable" with the inversion "mise de fonds requise au prix demandé", plus "cap implicite au prix demandé" with cohort percentile. **(2) Comparables:** median MRB / prix-porte / prix-éval of the cohort applied to the subject. Plus a reconciliation table (asking vs each method, % écart, fourchette verdict). **Catalog-wide:** `Cap impl.` + `Écart vs marché` columns in Annonces & Aubaines, and a "sous le marché de cohorte" filter. **Architecture:** new `qc_screener/valuation.py` is the single source of truth for NOI (`estimate_noi`/`estimate_base_expenses`); `analyzer._snapshot` now calls it, so projection year-1 NOI == valuation NOI (prevents a repeat of the Aubaines-vs-Analyseur split-brain bug). Implied cap returned raw, clipped once in `cap_stats` ([1%,15%]) for countable truncation; mixed-use (>42k$/door) excluded from cohorts. **Honest limitation that drove the follow-on ideas:** all caps are on *asking* prices under standardized expense ratios (no real expenses), so it's a **relative** cohort signal, not transactional value — see the raised-priority `annual_expenses` scrape + the new empirical/transaction cap-benchmark items in To-do.
 
 ### 2026-08-16
 
