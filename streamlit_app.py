@@ -123,6 +123,7 @@ def load_listings() -> pd.DataFrame:
             "municipal_tax": L.municipal_tax,
             "school_tax": L.school_tax,
             "taxes_total": (L.municipal_tax or 0) + (L.school_tax or 0) or None,
+            "declared_expenses": L.declared_expenses,
             "eval_land": L.eval_land,
             "eval_building": L.eval_building,
             "land_share": (L.eval_land / L.municipal_evaluation)
@@ -760,6 +761,41 @@ with tab_analyse:
                     if seller:
                         st.write("**Motivation vendeur:**", seller)
                 st.caption(f"Confiance LLM: {listing_row['extraction_confidence']:.2f}")
+
+        # Panneau dépenses déclarées (Centris — ventilées, partielles)
+        decl = listing_row.get("declared_expenses")
+        if isinstance(decl, dict) and decl:
+            decl_total = sum(decl.values())
+            rev = listing_row.get("annual_gross_revenue")
+            ratio_txt = (
+                f" · {decl_total / rev * 100:.0f}% des revenus" if rev else ""
+            )
+            with st.expander(
+                f"🧾 Dépenses déclarées par le vendeur — {fmt_money(decl_total)}/an{ratio_txt}",
+                expanded=False,
+            ):
+                st.caption(
+                    "⚠️ **Partielles** : le vendeur ne déclare typiquement que "
+                    "l'énergie / assurances / déneigement / entretien. **Exclut les "
+                    "taxes** (champs séparés ci-dessous), la gestion et les réserves "
+                    "— d'où un total bien sous un vrai ratio d'exploitation (~35-45%). "
+                    "Ce sont des composantes vérifiables, pas le total des dépenses."
+                )
+                ddf = pd.DataFrame(
+                    [{"Poste": k, "Montant/an": v} for k, v in sorted(
+                        decl.items(), key=lambda kv: kv[1], reverse=True)]
+                )
+                st.dataframe(
+                    ddf,
+                    column_config={"Montant/an": st.column_config.NumberColumn(format="%.0f $")},
+                    hide_index=True, use_container_width=True,
+                )
+                tx = listing_row.get("taxes_total")
+                if tx:
+                    st.caption(
+                        f"➕ Taxes (municipales + scolaires) : **{fmt_money(tx)}/an** — "
+                        "déjà intégrées au NOI via le plancher taxes."
+                    )
 
         with st.expander("Détails de l'annonce", expanded=False):
             st.json({

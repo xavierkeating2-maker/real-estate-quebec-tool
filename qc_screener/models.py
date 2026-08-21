@@ -43,6 +43,14 @@ class Listing(BaseModel):
     eval_land: float | None = None
     eval_building: float | None = None
 
+    # Dépenses d'exploitation ventilées telles que DÉCLARÉES par le vendeur
+    # (annuelles, {libellé: montant}). ATTENTION: c'est un sous-ensemble PARTIEL
+    # — typiquement énergie/assurances/déneigement/entretien — qui EXCLUT les
+    # taxes (champs séparés), la gestion et les réserves. Médiane ~8% des revenus
+    # (Centris), vs. un vrai ratio d'exploitation de ~35-45%. Ne PAS traiter comme
+    # le total des dépenses (`annual_expenses`). Sert de composantes vérifiables.
+    declared_expenses: dict[str, float] = Field(default_factory=dict)
+
     # Méta annonce
     date_posted: datetime | None = None
 

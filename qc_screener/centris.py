@@ -243,7 +243,9 @@ def _eval_part(html_text: str, label: str) -> float | None:
 
 
 def _tax_yearly(html_text: str, label: str) -> float | None:
-    """Récupère taxes municipales/scolaires depuis financial-details-table-yearly."""
+    """ANCIEN markup (financial-details-table-yearly). Fallback — Centris a
+    migré vers la structure BEM (`financial-details-table--yearly`) sur ~92%
+    des fiches; voir `_bem_yearly_rows`."""
     m = re.search(
         r"financial-details-table-yearly[\s\S]{0,2000}?<td>\s*"
         + label
@@ -251,6 +253,74 @@ def _tax_yearly(html_text: str, label: str) -> float | None:
         _decode(html_text),
     )
     return _parse_money(m.group(1)) if m else None
+
+
+_BEM_SECTION_TITLE = 'financial-details-table-section-title">'
+_BEM_ROW_RE = re.compile(
+    r'__label">\s*([^<]+?)\s*</td>\s*'
+    r'<td class="financial-details-table__value">\s*([^<]+?)\s*</td>'
+)
+
+
+def _bem_yearly_rows(html_text: str, section_label: str) -> dict[str, float]:
+    """Parse le tableau ANNUEL d'une section financière BEM (nouveau markup
+    Centris). `section_label` est un motif regex du titre (ex. 'Taxes',
+    r'D[ée]penses'). Retourne {libellé: montant_annuel}. {} si absent.
+
+    On borne la section au prochain en-tête de section (ou à l'évaluation
+    municipale), on cible le bloc `--yearly` (pas `--monthly`, caché), et on
+    ne lit que le <tbody> (la ligne Total du <tfoot> est ignorée). Les valeurs
+    sont stockées brutes; le clipping se fait à la consommation.
+    """
+    d = _decode(html_text)
+    m = re.search(_BEM_SECTION_TITLE + r"\s*" + section_label + r"\s*</h4>", d)
+    if not m:
+        return {}
+    start = m.end()
+    nxt = d.find("financial-details-table-section-header", start)
+    ev = d.find("valuation municipale", start)
+    stop = min(x for x in (
+        nxt if nxt > 0 else len(d),
+        ev if ev > 0 else len(d),
+        start + 4000,
+    ))
+    section = d[start:stop]
+    yi = section.find("financial-details-table--yearly")
+    if yi < 0:
+        return {}
+    body = section[yi:]
+    end_tbody = body.find("</tbody>")
+    if end_tbody > 0:
+        body = body[:end_tbody]
+    rows: dict[str, float] = {}
+    for lm in _BEM_ROW_RE.finditer(body):
+        label = lm.group(1).strip()
+        if label.lower() == "total":
+            continue
+        val = _parse_money(lm.group(2))
+        if val is not None:
+            rows[label] = float(val)
+    return rows
+
+
+def _taxes(html_text: str) -> tuple[float | None, float | None]:
+    """(taxes municipales, scolaires) annuelles. Essaie le nouveau markup BEM,
+    retombe sur l'ancien. Ignore les valeurs-placeholder < 10 $ (des vendeurs
+    saisissent « 1 » quand la taxe n'est pas divulguée)."""
+    rows = _bem_yearly_rows(html_text, "Taxes")
+    muni = school = None
+    for label, val in rows.items():
+        ll = label.lower()
+        if ll.startswith("municipal"):
+            muni = val
+        elif ll.startswith("scolaire"):
+            school = val
+    if muni is None and school is None:
+        muni = _tax_yearly(html_text, "Municipales")
+        school = _tax_yearly(html_text, "Scolaires")
+    muni = muni if (muni is not None and muni >= 10) else None
+    school = school if (school is not None and school >= 10) else None
+    return muni, school
 
 
 def parse_detail(url: str, page_html: str) -> Listing:
@@ -289,9 +359,11 @@ def parse_detail(url: str, page_html: str) -> Listing:
     eval_land = _eval_part(page_html, "Terrain")
     eval_building = _eval_part(page_html, "Bâtiment")
 
-    # Taxes annuelles
-    municipal_tax = _tax_yearly(page_html, "Municipales")
-    school_tax = _tax_yearly(page_html, "Scolaires")
+    # Taxes annuelles (nouveau markup BEM, fallback ancien)
+    municipal_tax, school_tax = _taxes(page_html)
+
+    # Dépenses d'exploitation déclarées (ventilées, PARTIELLES — excl. taxes)
+    declared_expenses = _bem_yearly_rows(page_html, r"D[ée]penses")
 
     # Caractéristiques flexibles
     characteristics: dict[str, str] = {}
@@ -357,6 +429,7 @@ def parse_detail(url: str, page_html: str) -> Listing:
         eval_building=eval_building,
         municipal_tax=municipal_tax,
         school_tax=school_tax,
+        declared_expenses=declared_expenses,
         characteristics=characteristics,
         description=description,
     )
