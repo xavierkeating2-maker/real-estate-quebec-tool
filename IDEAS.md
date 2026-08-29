@@ -14,6 +14,10 @@ Transient network drops kept losing work: the 2026-08-15 nightly died mid-crawl 
 
 **Still deferred (no evidence they need it):** DuProprio, ProprioDirect, and `llm_extract` have no retry. They've crawled/extracted cleanly every night — the per-source and per-listing guards already contain their blips, and the launchd job catches up on wake. Add retry there only if one starts failing repeatedly.
 
+### Tune the notify cashflow gate to real financing *(filed 2026-08-29)*
+
+The binding notify filter is `min_cashflow_per_door >= 0`, computed on FIXED assumptions (20% down, 5.5% rate, 40% expense ratio, 5% vacancy) via `compute_metrics`/`LepineCriteria`. Funnel (2026-08-29): within 100km, 3,346 active → only 22 pass + 8 partial; **cashflow blocks 3,154, MRB blocks 3,069** (they overlap; MRB cap of 12 is NON-binding — raising it 10→20 adds ~1 listing). So the scarcity is the cashflow gate × an expensive market, not the thresholds. Options when revisiting: (a) drive the gate off the user's real financing (e.g. 25% down, or their actual rate) — could flip many near-misses positive; (b) allow a small negative floor for value-add/rent-reset plays (Lépine permits these); (c) make the notify gate use the same dynamic SCHL vacancy / expense-ratio-by-age defaults the Analyseur already uses, instead of the static LepineCriteria. Partially addressed by the watchlist tier (below) which surfaces the marginal-negative near-misses; full fix is financing-aware screening. User deferred 2026-08-29 ("we'll work on cash flow another time").
+
 ### Personal Tax Considerations (ex. mortgage payment deductions)
 
 
@@ -59,6 +63,9 @@ Transient network drops kept losing work: the 2026-08-15 nightly died mid-crawl 
 ## ✅ Done
 
 ### 2026-08-29
+
+- **Watchlist notification tier (👀 near-miss Lépine)** *(filed 2026-08-29, done 2026-08-29)*
+  Second low-priority ntfy channel for listings within radius that pass MRB + prix/éval + units but fail ONLY on cashflow, marginally (cashflow in [floor, 0), `NotifyConfig.watchlist_cashflow_floor = -75` $/door/mo → 12 candidates @ 100km on 2026-08-29). Body shows the **break-even price** (`CF≥0 à ~X$, -Y%`), which is the graduation/negotiate price since MRB & prix/éval only improve as price drops. Separate `watchlisted_at` gate (schema migration; survives crawls via the existing ON CONFLICT DO UPDATE — verified) so a graduation to full pass still fires the real NEW alert (`notified_at` stays NULL); mark-by-kind (`_mark`) so a watch never sets `notified_at`. `notify --watchlist/--no-watchlist` (default on → nightly unchanged). Graduation test (near-miss→watch→re-crawl-survives→price↓→NEW→silent) all green. Motivated by the funnel analysis in the To-do item "Tune the notify cashflow gate". Backlog of 12 left for the nightly to send (user's call). Also fixed the Streamlit sidebar to show "Annonces actives" (4,927) with total (6,524) in tooltip — was showing raw total incl. delisted.
 
 - **Automate the weekly auxiliary refreshes** *(filed 2026-07-31, done 2026-08-29)*
   Added a second launchd agent `com.qc-screener.weekly` (Sunday 04:00, after the 03:00 nightly so they never contend on the DB) running new `scripts/weekly.sh`: `rents fetch` + `schl refresh --force` + `macro refresh --force`. Mirrors `nightly.sh` (caffeinate re-exec, env sourcing, per-step guards, `weekly-YYYY-MM-DD.log` with 90-day rotation, ntfy failure alert at default priority). `install-launchd.sh` / `uninstall-launchd.sh` generalized to loop over both labels; new `scripts/com.qc-screener.weekly.plist.template`. Test-ran end-to-end via `launchctl start` → "Weekly OK — all steps succeeded". Chose weekly (not monthly) for all three per user; the feeds are cheap (a few CSVs + 3 Kijiji pages).
