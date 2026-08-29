@@ -14,10 +14,6 @@ Transient network drops kept losing work: the 2026-08-15 nightly died mid-crawl 
 
 **Still deferred (no evidence they need it):** DuProprio, ProprioDirect, and `llm_extract` have no retry. They've crawled/extracted cleanly every night — the per-source and per-listing guards already contain their blips, and the launchd job catches up on wake. Add retry there only if one starts failing repeatedly.
 
-### Automate the weekly/monthly refreshes *(filed 2026-07-31)*
-
-The nightly automates the daily pipeline (crawl → prune → extract → notify), but weekly `rents fetch` and monthly `macro refresh` + `schl refresh` remain manual. A second launchd plist with `Weekday: 0` (Sunday) / `Day: 1` (monthly) would automate them. Left out of the nightly cut because they change slowly and running them nightly would waste requests.
-
 ### Personal Tax Considerations (ex. mortgage payment deductions)
 
 
@@ -61,6 +57,12 @@ The nightly automates the daily pipeline (crawl → prune → extract → notify
 ---
 
 ## ✅ Done
+
+### 2026-08-29
+
+- **Automate the weekly auxiliary refreshes** *(filed 2026-07-31, done 2026-08-29)*
+  Added a second launchd agent `com.qc-screener.weekly` (Sunday 04:00, after the 03:00 nightly so they never contend on the DB) running new `scripts/weekly.sh`: `rents fetch` + `schl refresh --force` + `macro refresh --force`. Mirrors `nightly.sh` (caffeinate re-exec, env sourcing, per-step guards, `weekly-YYYY-MM-DD.log` with 90-day rotation, ntfy failure alert at default priority). `install-launchd.sh` / `uninstall-launchd.sh` generalized to loop over both labels; new `scripts/com.qc-screener.weekly.plist.template`. Test-ran end-to-end via `launchctl start` → "Weekly OK — all steps succeeded". Chose weekly (not monthly) for all three per user; the feeds are cheap (a few CSVs + 3 Kijiji pages).
+  **⚠️ `--force` gotcha (the reason these were silently stale):** `schl refresh` and `macro refresh` SKIP the download when the cache CSV already exists (`if path.exists() and not force`) — they print "ok" + row counts from the *stale* file, so a plain `refresh` looks like it worked but changes nothing. `--force` is mandatory to actually re-download; `weekly.sh` hard-codes it (documented in its header). Found because a manual refresh reported success but the CSV mtimes stayed at 2026-06-21 / 07-02.
 
 ### 2026-08-20
 
