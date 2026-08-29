@@ -65,6 +65,12 @@ class NotifyConfig:
     drop_threshold_pct: float = 1.0
     # Fenetre (jours) pour considerer un drop comme "recent".
     drop_window_days: int = 30
+    # Tier "watchlist" (👀): annonces qui passent MRB + prix/eval + logements mais
+    # echouent UNIQUEMENT sur le cashflow, et seulement de peu. Plancher en
+    # $/porte/mois: on alerte les quasi-passers dans [floor, 0). A -75 ≈ 12
+    # candidats dans un rayon de 100 km (marche 2026-08); descendre le plancher
+    # elargit vite (−150 → ~31). Ce sont les annonces a negocier a la baisse.
+    watchlist_cashflow_floor: float = -75.0
 
     @staticmethod
     def topic_from_env() -> str | None:

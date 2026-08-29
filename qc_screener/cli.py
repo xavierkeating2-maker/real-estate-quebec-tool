@@ -923,6 +923,11 @@ def notify_cmd(
         False, "--only-full-pass",
         help="N'inclut que les status=='pass' (exclut 'pass_partial').",
     ),
+    watchlist: bool = typer.Option(
+        True, "--watchlist/--no-watchlist",
+        help="Inclut le tier 👀 watchlist: quasi-passers qui echouent seulement "
+             "sur le cashflow, de peu (a negocier a la baisse). Priorite basse.",
+    ),
     drop_threshold_pct: float = typer.Option(
         NotifyConfig().drop_threshold_pct,
         help="Seuil de baisse minimum (%) pour declencher une notif de drop.",
@@ -969,6 +974,7 @@ def notify_cmd(
     notifs = notify_mod.scan(
         conn, notify_cfg=cfg, max_km=max_km,
         include_partial=not only_full_pass,
+        include_watchlist=watchlist,
     )
     if limit > 0:
         notifs = notifs[:limit]
@@ -979,7 +985,7 @@ def notify_cmd(
 
     if mark_only:
         for n in notifs:
-            notify_mod.mark_notified(conn, n)
+            notify_mod._mark(conn, n)
         console.print(
             f"[bold cyan]{len(notifs)}[/bold cyan] annonces marquees comme notifiees "
             f"(sans envoi). Prochaine execution ne verra que les vrais nouveaux."
@@ -1007,12 +1013,12 @@ def notify_cmd(
                 _t.sleep(0.2)
             try:
                 notify_mod.send(n, topic=topic, base_url=cfg.base_url)
-                notify_mod.mark_notified(conn, n)
+                notify_mod._mark(conn, n)
                 sent.append(n)
             except Exception as e:
                 errors.append((n, e))
 
-    kind_emoji = {"new": "🆕", "drop": "📉"}
+    kind_emoji = {"new": "🆕", "drop": "📉", "watch": "👀"}
     table = Table(title=f"Notifications {'a envoyer (DRY-RUN)' if dry_run else 'envoyees'}")
     for col in ("Type", "ID", "Titre", "Corps"):
         table.add_column(col)

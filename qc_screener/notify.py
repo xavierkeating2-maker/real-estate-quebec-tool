@@ -22,10 +22,10 @@ import httpx
 
 from .config import LepineCriteria, LocationFilter, NotifyConfig
 from .geo import haversine_km
-from .lepine import screen
+from .lepine import screen, _monthly_mortgage_payment
 from .models import Listing
 
-NotificationKind = Literal["new", "drop"]
+NotificationKind = Literal["new", "drop", "watch"]
 
 # propriodirect syndique ses annonces vers Centris sous le MEME identifiant
 # numerique. Deux lignes (source, source_id) distinctes decrivent alors le meme
@@ -116,6 +116,68 @@ def _format_drop(
     )
 
 
+def _is_near_miss(verdict, floor: float) -> bool:
+    """Vrai si l'annonce est un « quasi-passer » du tier watchlist: elle echoue
+    UNIQUEMENT sur le cashflow (MRB, prix/eval, logements passent) et de peu —
+    cashflow dans [floor, 0). MRB doit etre evaluable (pas un pass_partial
+    deguise). `floor` est en $/porte/mois (negatif)."""
+    if verdict.status != "fail":
+        return False
+    false_checks = {k for k, ok in verdict.checks.items() if ok is False}
+    if false_checks != {"cashflow_per_door"}:
+        return False
+    if verdict.checks.get("mrb") is not True:
+        return False
+    cf = verdict.metrics.estimated_cashflow_per_door_month
+    return cf is not None and floor <= cf < 0
+
+
+def _breakeven_price(verdict, criteria: LepineCriteria) -> float | None:
+    """Prix demande auquel le cashflow atteindrait 0 (toutes hypotheses egales
+    par ailleurs). Le NOI est independant du prix; seule la dette varie:
+        cashflow = NOI - prix*(1-mise) * constante_hypothecaire_annuelle
+    => prix_CF0 = NOI / ((1-mise) * constante). Comme MRB et prix/eval ne font
+    que s'ameliorer quand le prix baisse, c'est le prix de « graduation »."""
+    noi = verdict.metrics.estimated_noi
+    if noi is None or noi <= 0:
+        return None
+    k = _monthly_mortgage_payment(1.0, criteria.mortgage_rate, criteria.amortization_years) * 12
+    denom = (1 - criteria.down_payment_ratio) * k
+    if denom <= 0:
+        return None
+    return noi / denom
+
+
+def _format_watch(listing: Listing, verdict, criteria: LepineCriteria) -> Notification:
+    m = verdict.metrics
+    units = listing.units or "?"
+    city = listing.city or "?"
+    price = f"{listing.asking_price:,.0f}$" if listing.asking_price else "?"
+    title = f"👀 Quasi-Lépine · {city} {units}-plex {price}"
+    parts = []
+    if m.estimated_cashflow_per_door_month is not None:
+        parts.append(f"CF {m.estimated_cashflow_per_door_month:,.0f}$/porte/mois")
+    if m.mrb:
+        parts.append(f"MRB {m.mrb:.1f}")
+    if m.price_to_eval:
+        parts.append(f"prix/éval {m.price_to_eval:.2f}")
+    be = _breakeven_price(verdict, criteria)
+    if be and listing.asking_price:
+        disc = be / listing.asking_price - 1
+        parts.append(f"CF≥0 à ~{be:,.0f}$ ({disc*100:+.0f}%)")
+    body = " · ".join(parts) if parts else "Quasi-passer (cashflow legerement negatif)"
+    return Notification(
+        kind="watch",
+        listing=listing,
+        title=title,
+        body=body,
+        priority="low",
+        tags=["eyes", listing.source],
+        click_url=str(listing.url),
+        price_to_record=listing.asking_price or 0.0,
+    )
+
+
 def scan(
     conn: sqlite3.Connection,
     *,
@@ -124,6 +186,7 @@ def scan(
     notify_cfg: NotifyConfig | None = None,
     max_km: float | None = None,
     include_partial: bool = True,
+    include_watchlist: bool = True,
 ) -> list[Notification]:
     """Balaye les listings actifs et retourne les notifications a envoyer.
 
@@ -135,17 +198,17 @@ def scan(
     max_km = max_km if max_km is not None else loc.max_km
 
     rows = conn.execute(
-        "SELECT source, source_id, payload, notified_at, last_price_notified "
+        "SELECT source, source_id, payload, notified_at, last_price_notified, watchlisted_at "
         "FROM listings WHERE is_active = 1"
     ).fetchall()
 
     parsed = []
-    for source, source_id, payload, notified_at, last_price_notified in rows:
+    for source, source_id, payload, notified_at, last_price_notified, watchlisted_at in rows:
         try:
             listing = Listing.model_validate_json(payload)
         except Exception:
             continue
-        parsed.append((listing, source_id, notified_at, last_price_notified))
+        parsed.append((listing, source_id, notified_at, last_price_notified, watchlisted_at))
 
     # On prefere Centris quand deux jumeaux sont tous deux candidats: en le
     # placant en tete, c'est lui qui remplit `seen_keys` en premier.
@@ -155,15 +218,20 @@ def scan(
     # cross-poste (pd/centris partagent source_id) ne doit pas re-alerter.
     notified_keys = {
         _phys_key(sid, listing.city)
-        for (listing, sid, notified_at, _) in parsed
+        for (listing, sid, notified_at, _, _) in parsed
         if notified_at is not None
+    }
+    watchlisted_keys = {
+        _phys_key(sid, listing.city)
+        for (listing, sid, _, _, watchlisted_at) in parsed
+        if watchlisted_at is not None
     }
 
     notifications: list[Notification] = []
     seen_keys: set[tuple[str, str]] = set()
     passing_statuses = {"pass", "pass_partial"} if include_partial else {"pass"}
 
-    for listing, source_id, notified_at, last_price_notified in parsed:
+    for listing, source_id, notified_at, last_price_notified, watchlisted_at in parsed:
         # Filtre distance (meme convention que run/value).
         if max_km > 0:
             if listing.lat is None or listing.lon is None:
@@ -172,32 +240,42 @@ def scan(
                 continue
 
         verdict = screen(listing, criteria)
-        if verdict.status not in passing_statuses:
-            continue
-
         key = _phys_key(source_id, listing.city)
 
-        if notified_at is None:
-            # NEW — jamais notifiee. On saute si un jumeau a deja ete notifie
-            # (autre source) ou deja emis dans ce meme scan.
-            if key in notified_keys or key in seen_keys:
-                continue
-            seen_keys.add(key)
-            notifications.append(_format_new(listing, verdict))
-        elif (
-            last_price_notified is not None
-            and listing.asking_price is not None
-            and listing.asking_price < last_price_notified
-        ):
-            drop_pct = (last_price_notified - listing.asking_price) / last_price_notified * 100
-            if drop_pct >= notify_cfg.drop_threshold_pct:
-                # Un jumeau peut aussi baisser: ne pas dupliquer le drop.
-                if key in seen_keys:
+        if verdict.status in passing_statuses:
+            if notified_at is None:
+                # NEW — jamais notifiee. On saute si un jumeau a deja ete notifie
+                # (autre source) ou deja emis dans ce meme scan.
+                if key in notified_keys or key in seen_keys:
                     continue
                 seen_keys.add(key)
-                notifications.append(_format_drop(
-                    listing, verdict, last_price_notified, listing.asking_price,
-                ))
+                notifications.append(_format_new(listing, verdict))
+            elif (
+                last_price_notified is not None
+                and listing.asking_price is not None
+                and listing.asking_price < last_price_notified
+            ):
+                drop_pct = (last_price_notified - listing.asking_price) / last_price_notified * 100
+                if drop_pct >= notify_cfg.drop_threshold_pct:
+                    # Un jumeau peut aussi baisser: ne pas dupliquer le drop.
+                    if key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                    notifications.append(_format_drop(
+                        listing, verdict, last_price_notified, listing.asking_price,
+                    ))
+        elif include_watchlist and _is_near_miss(verdict, notify_cfg.watchlist_cashflow_floor):
+            # WATCHLIST — quasi-passer (echoue seulement sur cashflow, de peu).
+            # On ne watchliste pas une annonce deja notifiee comme passer (elle
+            # a « regresse » — ne pas re-pinger) ni deja watchlistee. La
+            # graduation en vrai pass re-alertera via la branche NEW (notified_at
+            # reste NULL).
+            if notified_at is not None or watchlisted_at is not None:
+                continue
+            if key in notified_keys or key in watchlisted_keys or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            notifications.append(_format_watch(listing, verdict, criteria))
     return notifications
 
 
@@ -244,11 +322,33 @@ def mark_notified(conn: sqlite3.Connection, notif: Notification) -> None:
     conn.commit()
 
 
+def mark_watchlisted(conn: sqlite3.Connection, notif: Notification) -> None:
+    """Persiste une notif watchlist comme envoyee — apres send() reussi. Marque
+    aussi les jumeaux cross-postes (meme source_id). Ne touche PAS notified_at:
+    une graduation ulterieure en vrai pass doit encore declencher la branche NEW."""
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        "UPDATE listings SET watchlisted_at = ? WHERE source_id = ?",
+        (now, notif.listing.source_id),
+    )
+    conn.commit()
+
+
+def _mark(conn: sqlite3.Connection, notif: Notification) -> None:
+    """Persiste une notif selon son type: watch → watchlisted_at,
+    new/drop → notified_at + last_price_notified."""
+    if notif.kind == "watch":
+        mark_watchlisted(conn, notif)
+    else:
+        mark_notified(conn, notif)
+
+
 def scan_and_send(
     conn: sqlite3.Connection, topic: str, *,
     notify_cfg: NotifyConfig | None = None,
     max_km: float | None = None,
     include_partial: bool = True,
+    include_watchlist: bool = True,
     throttle_s: float = 0.2,
     dry_run: bool = False,
 ) -> tuple[list[Notification], list[tuple[Notification, Exception]]]:
@@ -256,6 +356,7 @@ def scan_and_send(
     notify_cfg = notify_cfg or NotifyConfig()
     notifs = scan(
         conn, notify_cfg=notify_cfg, max_km=max_km, include_partial=include_partial,
+        include_watchlist=include_watchlist,
     )
     if dry_run:
         return notifs, []
@@ -267,7 +368,7 @@ def scan_and_send(
                 time.sleep(throttle_s)
             try:
                 send(n, topic, base_url=notify_cfg.base_url, client=client)
-                mark_notified(conn, n)
+                _mark(conn, n)
                 sent.append(n)
             except Exception as e:
                 errors.append((n, e))

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS listings (
     last_seen_at TEXT,               -- touche a chaque crawl (mark-and-sweep pour pruning)
     is_active INTEGER DEFAULT 1,     -- 0 = soft-deleted (retiree du marche)
     notified_at TEXT,                -- ISO timestamp de la notif Lepine envoyee (evite double-push)
+    watchlisted_at TEXT,             -- ISO timestamp de la notif watchlist (quasi-passer) envoyee
     PRIMARY KEY (source, source_id)
 );
 CREATE TABLE IF NOT EXISTS verdicts (
@@ -69,6 +70,8 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
         conn.execute("ALTER TABLE listings ADD COLUMN notified_at TEXT")
     if "last_price_notified" not in listings_cols:
         conn.execute("ALTER TABLE listings ADD COLUMN last_price_notified REAL")
+    if "watchlisted_at" not in listings_cols:
+        conn.execute("ALTER TABLE listings ADD COLUMN watchlisted_at TEXT")
     # Seed one-shot: si price_history est vide mais qu'on a des listings, insere le prix
     # actuel de chaque annonce comme baseline. Utilise fetched_at comme timestamp (approx
     # de la premiere observation). Idempotent — ne s'execute que quand la table est vide.

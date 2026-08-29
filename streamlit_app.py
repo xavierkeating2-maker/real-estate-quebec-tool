@@ -316,7 +316,10 @@ with st.sidebar:
     else:
         ldf = load_listings()
         rdf = load_rent_comps()
-        st.metric("Annonces", f"{len(ldf):,}")
+        n_active = int(ldf["is_active"].sum()) if "is_active" in ldf.columns else len(ldf)
+        st.metric("Annonces actives", f"{n_active:,}",
+                  help=f"{len(ldf):,} au total (incl. {len(ldf) - n_active:,} retirées "
+                       "du marché, conservées pour l'historique de prix).")
         st.metric("Comparables loyer", f"{len(rdf):,}")
 
     st.divider()
