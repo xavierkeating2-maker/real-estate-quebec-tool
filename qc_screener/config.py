@@ -22,16 +22,31 @@ class LepineCriteria:
     min_cashflow_per_door: float = 0.0
     target_cashflow_per_door: float = 75.0
 
+    # TGA plancher (taux global d'actualisation = NOI / prix). Filtre de qualite
+    # d'actif INDEPENDANT du levier — contrairement au cashflow, on ne peut pas
+    # le "truquer" en mettant plus de mise de fonds. C'est le filtre primaire
+    # quand le capital n'est pas la contrainte. 5.5% ≈ ~70 candidats dans 100km
+    # (marche 2026-09; median demande ~3.2%). Lepine vise >= 7%.
+    min_cap_rate: float = 0.055
+    target_cap_rate: float = 0.07
+
     # Nombre de logements. Relache a 2 pour inclure duplex/triplex.
     min_units: int = 2
     target_units: int = 6
 
-    # Hypotheses utilisees quand l'annonce n'a pas tous les chiffres.
+    # Hypotheses FALLBACK — utilisees seulement quand la donnee par-annonce
+    # manque. `compute_metrics` prefere: ratio depenses dynamique
+    # (`estimate_expense_ratio`, par nb logts + age), vacance SCHL par ville,
+    # et le plancher taxes quand connues. Ces defauts ne servent qu'en repli.
     expense_ratio_default: float = 0.40    # 40% des revenus bruts pour <= 6 logements
-    vacancy_rate_default: float = 0.05     # 5% inoccupation
-    down_payment_ratio: float = 0.20       # 20% (residentiel 4 logements et moins)
-    mortgage_rate: float = 0.055           # taux hypothecaire annuel
-    amortization_years: int = 25
+    vacancy_rate_default: float = 0.05     # 5% inoccupation (repli si ville hors SCHL)
+    # Financement de reference pour le cashflow du screen (profil acheteur reel,
+    # 2026-09): 25% MdF, ~5.0% (realiste plex borrower fort; pas le prime nu),
+    # amortissement 30 ans (dispo a 20%+ MdF). Ajustables ici sans toucher
+    # l'Analyseur (qui a ses propres curseurs).
+    down_payment_ratio: float = 0.25
+    mortgage_rate: float = 0.050
+    amortization_years: int = 30
 
 
 @dataclass(frozen=True)

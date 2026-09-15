@@ -75,6 +75,7 @@ class Metrics(BaseModel):
     price_per_door: float | None = None
     price_to_eval: float | None = None
     estimated_noi: float | None = None
+    cap_rate: float | None = None          # TGA = NOI / prix (independant du levier)
     estimated_cashflow_per_door_month: float | None = None
 
 

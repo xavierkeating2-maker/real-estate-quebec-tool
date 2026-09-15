@@ -1,5 +1,8 @@
+from . import schl
+from .analyzer import estimate_expense_ratio
 from .config import LepineCriteria
 from .models import Listing, Metrics, ScreenVerdict
+from .valuation import estimate_noi
 
 
 def _monthly_mortgage_payment(principal: float, annual_rate: float, years: int) -> float:
@@ -8,6 +11,16 @@ def _monthly_mortgage_payment(principal: float, annual_rate: float, years: int) 
     if r == 0:
         return principal / n
     return principal * (r * (1 + r) ** n) / ((1 + r) ** n - 1)
+
+
+def _vacancy_for(city: str | None, c: LepineCriteria) -> float:
+    """Vacance SCHL par ville (fallback `vacancy_rate_default`). Cache via
+    `schl.load_rates` (lru), donc appelable par annonce sans cout repete."""
+    try:
+        est = schl.vacancy_rate_estimate(city)
+        return est[0] if est else c.vacancy_rate_default
+    except Exception:
+        return c.vacancy_rate_default
 
 
 def compute_metrics(listing: Listing, c: LepineCriteria) -> Metrics:
@@ -24,10 +37,16 @@ def compute_metrics(listing: Listing, c: LepineCriteria) -> Metrics:
         m.price_to_eval = round(price / listing.municipal_evaluation, 3)
 
     if price and revenue:
-        effective_revenue = revenue * (1 - c.vacancy_rate_default)
-        expenses = listing.annual_expenses or revenue * c.expense_ratio_default
-        noi = effective_revenue - expenses
+        # NOI via hypotheses dynamiques par annonce (coherent avec l'Analyseur
+        # et la Valorisation): ratio depenses par nb logts + age, vacance SCHL
+        # par ville, plancher taxes si connues. `estimate_noi` est la source
+        # unique du NOI (annee de reference) — ne pas reimplementer ici.
+        exp_ratio, _ = estimate_expense_ratio(units, listing.year_built)
+        vac = _vacancy_for(listing.city, c)
+        known_taxes = (listing.municipal_tax or 0) + (listing.school_tax or 0) or None
+        noi = estimate_noi(revenue, vac, exp_ratio, known_taxes, listing.annual_expenses)
         m.estimated_noi = round(noi, 0)
+        m.cap_rate = round(noi / price, 4)
 
         loan = price * (1 - c.down_payment_ratio)
         annual_debt = _monthly_mortgage_payment(loan, c.mortgage_rate, c.amortization_years) * 12
@@ -67,6 +86,16 @@ def screen(listing: Listing, c: LepineCriteria) -> ScreenVerdict:
         if not ok:
             reasons.append(f"Prix/eval {m.price_to_eval} > {c.max_price_to_municipal_eval}")
 
+    if m.cap_rate is None:
+        checks["cap_rate"] = None
+    else:
+        ok = m.cap_rate >= c.min_cap_rate
+        checks["cap_rate"] = ok
+        if not ok:
+            reasons.append(
+                f"TGA {m.cap_rate:.1%} < plancher {c.min_cap_rate:.1%}"
+            )
+
     if m.estimated_cashflow_per_door_month is None:
         checks["cashflow_per_door"] = None
     else:
@@ -87,7 +116,7 @@ def screen(listing: Listing, c: LepineCriteria) -> ScreenVerdict:
     #                      (revenu non divulgue) — drapeau "potentiel,
     #                      mais on n'a pas pu calculer le metric coeur de Lepine".
     #   - "pass"         : MRB evaluable et passe (avec les autres checks decides).
-    financial_keys = {"mrb", "price_to_eval", "cashflow_per_door"}
+    financial_keys = {"mrb", "price_to_eval", "cashflow_per_door", "cap_rate"}
     financial_decided = [k for k in financial_keys if checks.get(k) is not None]
     any_financial_passes = any(checks[k] for k in financial_decided)
     all_decided_pass = bool(decided) and all(decided)

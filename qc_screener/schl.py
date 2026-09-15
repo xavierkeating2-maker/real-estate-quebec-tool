@@ -17,6 +17,7 @@ import io
 import unicodedata
 import zipfile
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 import httpx
@@ -149,8 +150,15 @@ def _strip_accents_lower(s: str | None) -> str:
     return stripped.lower()
 
 
+@lru_cache(maxsize=1)
 def load_rates() -> tuple[dict[str, tuple[int, float]], float | None]:
     """Charge {ville_normalisee: (annee, taux_pct)} pour tous les centres du QC.
+
+    Mis en cache (lru_cache) — `compute_metrics` l'appelle par annonce (des
+    milliers de fois) via `vacancy_rate_estimate`; sans cache la lecture CSV
+    repetee rend le screen/Streamlit trop lent. `schl refresh` ecrit de
+    nouveaux CSV mais un processus deja lance garde l'ancien cache jusqu'au
+    redemarrage — acceptable (les taux changent ~annuellement).
 
     Fusionne les deux tables StatCan (RMR + AR). Pour chaque ville,
     garde la valeur la plus recente disponible.
@@ -188,6 +196,7 @@ def load_rates() -> tuple[dict[str, tuple[int, float]], float | None]:
     return latest_by_city, qc_avg
 
 
+@lru_cache(maxsize=1)
 def load_rent_growth() -> tuple[dict[str, tuple[int, float]], float | None]:
     """Charge {ville_normalisee: (annee_terminale, cagr_3ans)} de la croissance
     des loyers moyens (aggregation Bachelor + 1BR + 2BR + 3BR par ville pour
