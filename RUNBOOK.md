@@ -23,20 +23,22 @@ After this, all commands below run from `~/projects/real-estate-quebec-tool/` wi
 
 ## Refresh protocol — cheatsheet
 
-Five independent pipelines feed the tool; each has its own cadence.
+Several independent pipelines feed the tool; each has its own cadence. **Most are now automated by launchd** (nightly + weekly — see §11); the commands below are for manual / on-demand runs.
+
+> ⚠️ **`macro refresh` and `schl refresh` need `--force`.** Without it they SKIP the download when a cache CSV already exists — printing "ok" + row counts from the *stale* file, so it looks like it worked but nothing changed. The weekly launchd job hard-codes `--force`; use it in manual runs too.
 
 | # | Pipeline                | Command (prefix `.venv/bin/qc-screener`)                                    | Cadence                              | Wall-time        | 
 |---|-------------------------|-----------------------------------------------------------------------------|--------------------------------------|------------------|
-| A | Listings — quick        | `crawl --source all --max-pages 20`                                         | Daily / on demand                    | ~5 min           |
-| A′| Listings — full walk ⭐ | `crawl --source all --full`                                                 | Weekly (or nightly when automated)   | ~20 min          |
-| B | Rent comps — Kijiji     | `rents fetch --source kijiji --max-pages 15 && rents renormalize`           | Bi-weekly                            | ~1 min           |
-| B′| Rent comps — LogisQC    | `rents fetch --source logisquebec --max-listings 250 && rents renormalize`  | Monthly                              | ~12 min          |
-| C | Registre foncier        | `macro refresh`                                                             | Monthly                              | ~30 s            |
-| D | SCHL / StatCan          | `schl refresh`                                                              | Monthly (updates ~yearly, cheap)     | ~30 s            |
-| E | LLM extraction          | `extract --all`  *(requires `ANTHROPIC_API_KEY`)*                           | After every full crawl               | ~$0.10 / 100 new |
-| F | Prune stale listings ⭐ | `prune --days 7`                                                            | After every full crawl               | <1 s             |
+| A | Listings — quick        | `crawl --source all --max-pages 20`                                         | On demand                             | ~5 min           |
+| A′| Listings — full walk ⭐ | `crawl --source all --full`                                                 | **Automated nightly** (§11)          | ~20 min          |
+| B | Rent comps — Kijiji     | `rents fetch --source kijiji --max-pages 15 && rents renormalize`           | **Automated weekly** (§11, Sun)      | ~1 min           |
+| B′| Rent comps — LogisQC    | `rents fetch --source logisquebec --max-listings 250 && rents renormalize`  | Monthly (manual — slow)              | ~12 min          |
+| C | Registre foncier        | `macro refresh --force`                                                     | **Automated weekly** (§11, Sun)      | ~30 s            |
+| D | SCHL / StatCan          | `schl refresh --force`                                                      | **Automated weekly** (§11, Sun)      | ~30 s            |
+| E | LLM extraction          | `extract --all`  *(requires `ANTHROPIC_API_KEY`)*                           | **Automated nightly** (§11)          | ~$0.10 / 100 new |
+| F | Prune stale listings ⭐ | `prune --days 7`                                                            | **Automated nightly** (§11)          | <1 s             |
 | G | Price history ⭐        | *(auto — populated on every `crawl`)*  · inspect with `price-drops --days 7`| Auto                                 | 0 s              |
-| H | Push notifications ⭐   | `notify --scan`  *(requires `NTFY_TOPIC` env var — see §2.1)*               | After every full crawl               | ~15 s            |
+| H | Push notifications ⭐   | `notify --scan`  *(requires `NTFY_TOPIC` env var — see §2.1)*               | **Automated nightly** (§11)          | ~15 s            |
 
 Details for each cadence in §1–§3 below.
 
@@ -54,18 +56,20 @@ Catches new listings surfacing at the top of each portal. Does NOT catch price c
 
 ---
 
-## 2. Weekly — full walk + rent comps + LLM extraction
+## 2. Full-refresh sequence (now automated — see §11)
 
-Run once a week (or wire into launchd once Step 6 of the automation lands):
+**This whole sequence runs automatically** (crawl→prune→extract→notify nightly at 03:00; rents/macro/schl weekly Sunday 04:00 — §11). The commands below are the manual equivalent, for an on-demand catch-up (e.g. after a network outage) or to run a step by hand:
 
 ```bash
 .venv/bin/qc-screener crawl --source all --full           # pipeline A′: walks every page, auto-stops on empty
 .venv/bin/qc-screener prune --days 7                      # pipeline F: soft-delete listings not seen in 7 days
-.venv/bin/qc-screener rents fetch --source kijiji --max-pages 15
+.venv/bin/qc-screener rents fetch --source kijiji
 .venv/bin/qc-screener rents renormalize                   # pipeline B: fresh rent cohorts
 .venv/bin/qc-screener extract --all                       # pipeline E: fill per-unit rents on new listings
-.venv/bin/qc-screener notify --scan                       # pipeline H: push new Lépine passers + price drops
+.venv/bin/qc-screener notify --scan                       # pipeline H: push new Lépine passers + drops + watchlist
 ```
+
+To reproduce exactly what launchd runs, just invoke the scripts: `bash scripts/nightly.sh` or `bash scripts/weekly.sh`.
 
 Why `--full` matters:
 - Every listing seen is stamped `last_seen_at = now()`. Anything NOT seen becomes prune-eligible (`prune` will flip `is_active = 0`).
@@ -104,16 +108,19 @@ Price-history notes:
 .venv/bin/qc-screener notify --scan --limit 1             # send one real ping to your phone
 ```
 
-**Notification triggers:**
-- **NEW** — active listing passing Lépine that has never been notified (`notified_at IS NULL`). Sent at default priority.
-- **DROP** — Lépine passer whose `asking_price < last_price_notified` by ≥ `--drop-threshold-pct` (default 1 %). Sent at **high** priority when drop ≥ 5 %.
+**Notification triggers (three tiers):**
+- 🆕 **NEW** — active listing passing Lépine that has never been notified (`notified_at IS NULL`). Sent at **default** priority.
+- 📉 **DROP** — Lépine passer whose `asking_price < last_price_notified` by ≥ `--drop-threshold-pct` (default 1 %). Sent at **high** priority when drop ≥ 5 %.
+- 👀 **WATCH (watchlist)** — a *near-miss*: passes MRB + prix/éval + units but fails **only** on cashflow, and only marginally (cashflow in `[watchlist_cashflow_floor, 0)`, floor = −75 $/door/mo in `NotifyConfig`). Sent at **low** priority. The body includes the **break-even price** (`CF≥0 à ~X$, −Y%`) — the price to negotiate toward, since MRB & prix/éval only improve as price drops.
 
 **Gates:**
-- `notified_at` (set on first send, never cleared) suppresses re-notification of existing passers.
+- `notified_at` (set on first NEW/DROP send, never cleared) suppresses re-notification of existing passers.
 - `last_price_notified` (updated on each send) is the reference for future drop detection.
-- Resurrection of a soft-deleted listing does NOT re-notify — the gates stay set.
+- `watchlisted_at` (set on first WATCH send) is a **separate** gate — so a near-miss that later graduates to a full pass still fires its real NEW alert (`notified_at` stays NULL). Marking is dispatched by kind so a WATCH never sets `notified_at`.
+- Resurrection of a soft-deleted listing does NOT re-notify — the gates stay set (preserved across crawls by the upsert's `ON CONFLICT DO UPDATE`).
 
 **Common flags:**
+- `--watchlist` / `--no-watchlist` — include/exclude the 👀 tier (default: on)
 - `--only-full-pass` — skip `pass_partial` (revenue undisclosed), notify only on `pass`
 - `--limit N` — cap number of notifications per invocation (safety valve)
 - `--max-km N` — override the default radius from `LocationFilter`
@@ -135,12 +142,14 @@ Verify cohort medians shifted:
 
 ---
 
-## 3. Monthly — macro inputs to the analyzer
+## 3. Macro inputs to the analyzer
+
+**`macro refresh` + `schl refresh` are now automated weekly** (§11, Sunday 04:00) — both with `--force`. Only LogisQuébec rents remain manual (slow, monthly). Manual/on-demand:
 
 ```bash
-.venv/bin/qc-screener macro refresh                                                # pipeline C
-.venv/bin/qc-screener schl refresh                                                 # pipeline D
-.venv/bin/qc-screener rents fetch --source logisquebec --max-listings 250          # pipeline B′
+.venv/bin/qc-screener macro refresh --force                                        # pipeline C — --force is mandatory (see §cheatsheet)
+.venv/bin/qc-screener schl refresh --force                                         # pipeline D — --force is mandatory
+.venv/bin/qc-screener rents fetch --source logisquebec --max-listings 250          # pipeline B′ (manual, monthly)
 .venv/bin/qc-screener rents renormalize
 
 # sanity checks
@@ -162,22 +171,28 @@ A global **distance-from-home filter** scopes the catalog to listings within dri
 ```python
 home_lat = 45.5019    # Grand Montréal centroid — edit to your address
 home_lon = -73.5674
-max_km   = 175.0      # haversine (straight-line); 175 km ≈ Gatineau
+max_km   = 100.0      # haversine (straight-line); 100 km ≈ 1.5 h drive
 ```
 
 **To pin to your actual address:** Google Maps → right-click your house → "What's here?" → copy lat/lon into the config file. Restart Streamlit afterward.
 
-**Reference distances from the default centroid:**
+**Reference distances from the default centroid (current radius = 100 km):**
 
-| City             | km  | In default (175 km) |
+| City             | km  | In default (100 km) |
 |------------------|----:|:-------------------:|
-| Laval            |  16 | ✓                   |
-| Trois-Rivières   | 123 | ✓                   |
-| Sherbrooke       | 131 | ✓                   |
-| Gatineau         | 166 | ✓                   |
+| Laval            |  14 | ✓                   |
+| Saint-Hyacinthe  |  50 | ✓                   |
+| Joliette         |  58 | ✓                   |
+| Granby           |  66 | ✓                   |
+| Drummondville    |  94 | ✓                   |
+| Trois-Rivières   | 122 | ✗                   |
+| Sherbrooke       | 131 | ✗                   |
+| Gatineau         | 166 | ✗                   |
 | Québec ville     | 233 | ✗                   |
 | Saguenay         | 377 | ✗                   |
 | Rimouski         | 504 | ✗                   |
+
+Note: the radius was shortened from 175 km → 100 km (2026-08) so alerts stay within ~1.5 h drive. Widen it in the sidebar slider or `config.py` if you'll manage further out — the notify funnel roughly doubles per +50 km (100→150 km ≈ 2× the passers).
 
 **Where it applies:**
 - **Streamlit** — sidebar slider (📍 Filtre géographique) overrides the config default; every tab (Aperçu, Annonces, Carte, Aubaines, Analyseur) respects it.
@@ -230,8 +245,18 @@ export ANTHROPIC_API_KEY=sk-ant-...                                  # set once 
 .venv/bin/qc-screener extract --all                                  # everything not yet extracted (~$1 for ~700 listings on Haiku 4.5)
 .venv/bin/qc-screener extract 22564119 --refresh                     # re-run, ignore cache
 
+# Notifications (see §2.1 for setup + tiers)
+.venv/bin/qc-screener notify --dry-run                               # preview NEW + DROP + 👀 watchlist, no send
+.venv/bin/qc-screener notify --scan                                  # send (nightly does this)
+.venv/bin/qc-screener notify --scan --no-watchlist                   # skip the 👀 near-miss tier
+.venv/bin/qc-screener notify --mark-only                             # absorb backlog silently (no send)
+
 # Dump raw HTML of one URL (useful when a scraper breaks)
 .venv/bin/qc-screener dump 'https://www.centris.ca/fr/...../12345678' --out scratch.html
+
+# Re-parse Centris taxes + declared expenses from cached HTML (no recrawl)
+.venv/bin/python scripts/backfill_centris_financials.py --dry-run    # count first
+.venv/bin/python scripts/backfill_centris_financials.py              # apply (backs up DB)
 ```
 
 ---
@@ -276,16 +301,19 @@ Note: this only works if the listing is still on page 1 of the search results. I
 
 ## 7. Sources & cadence
 
-| Source         | Type            | Catalog size       | Throttle | Suggested cadence  |
-|----------------|-----------------|--------------------|----------|--------------------|
-| DuProprio      | HTML scrape     | ~482 plex          | 3 s      | weekly             |
-| ProprioDirect  | JSON API + HTML | ~238 multiplex     | 3 s      | weekly             |
-| Centris        | XHR + HTML      | ~4,400 plex        | 4 s      | weekly             |
-| Kijiji rents   | NEXT_DATA scrape| ~11,400 rentals/QC | 4 s      | bi-weekly          |
-| LogisQuébec    | sitemap + HTML  | ~8,200 apartments  | 3 s      | monthly (slow)     |
-| Registre foncier| CC-BY CSV       | ~15K rows agrégés  | n/a      | monthly            |
+| Source         | Type            | Catalog size       | Throttle | Cadence (auto unless noted) |
+|----------------|-----------------|--------------------|----------|-----------------------------|
+| DuProprio      | HTML scrape     | ~456 plex          | 3 s      | nightly (§11)               |
+| ProprioDirect  | JSON API + HTML | ~225 multiplex     | 3 s      | nightly (§11)               |
+| Centris        | XHR + HTML      | ~4,000 plex        | 4 s      | nightly (§11)               |
+| Kijiji rents   | NEXT_DATA scrape| ~11,400 rentals/QC | 4 s      | weekly (§11, Sun)           |
+| LogisQuébec    | sitemap + HTML  | ~8,200 apartments  | 3 s      | monthly (manual)            |
+| Registre foncier| CC-BY CSV       | ~15K rows agrégés  | n/a      | weekly (§11, Sun; `--force`)|
+| SCHL / StatCan | CSV (StatCan)   | 40 QC centres      | n/a      | weekly (§11, Sun; `--force`)|
 
-Source modules: `qc_screener/{duproprio,proprio_direct,centris,kijiji,logisquebec,registre_foncier}.py`.
+Source modules: `qc_screener/{duproprio,proprio_direct,centris,kijiji,logisquebec,registre_foncier,schl}.py`.
+
+**Centris financials (fixed 2026-08):** the tax parser matched only Centris's *old* markup and was silently failing on ~92% of listings. Now BEM-aware (`centris._taxes` / `_bem_yearly_rows`), so taxes are extracted on ~97% (feeds the `known_taxes` NOI branch). Also captures `Listing.declared_expenses` (itemized *partial* opex — energy/insurance/snow, excludes taxes/mgmt/reserves; **not** a total, shown in the Analyseur). Re-parse cached pages without a recrawl via `scripts/backfill_centris_financials.py`.
 
 ---
 
@@ -293,18 +321,18 @@ Source modules: `qc_screener/{duproprio,proprio_direct,centris,kijiji,logisquebe
 
 `.venv/bin/streamlit run streamlit_app.py` → http://localhost:8501
 
-**Sidebar global filter:** the "📍 Filtre géographique" slider (default from `LocationFilter.max_km` in `config.py`, currently 175 km) applies to every tab. Toggle "Inclure annonces sans coordonnées" to include listings whose lat/lon couldn't be extracted. See §4 for full details.
+**Sidebar global filter:** the "📍 Filtre géographique" slider (default from `LocationFilter.max_km` in `config.py`, currently 100 km) applies to every tab. Toggle "Inclure annonces sans coordonnées" to include listings whose lat/lon couldn't be extracted. The sidebar "Annonces actives" metric shows active count (delisted total in its tooltip). See §4 for full details.
 
 | Tab                  | What it shows                                                   |
 |----------------------|-----------------------------------------------------------------|
 | 🏠 Aperçu            | Catalog totals (in-radius), top-5 by prix/éval and MRB          |
-| 🔍 Annonces          | Filterable table (source, units, price, distance), Lépine badge, Δ prix 30j |
+| 🔍 Annonces          | Filterable table (source, units, price, distance), Lépine badge, Δ prix 30j, **cap implicite + écart vs marché** cols, "sous le marché de cohorte" filter |
 | 🗺️ Carte             | OpenStreetMap with all geolocated listings, colorable by metric |
-| 💎 Aubaines          | Scatter prix/éval × MRB, Lépine sweet-spot shaded               |
-| 📊 Analyseur de deal | Pick a listing, slide offer/financing/unit-mix → live projection; mini price-history chart when ≥2 observations |
+| 💎 Aubaines          | Scatter prix/éval × MRB, Lépine sweet-spot shaded; same cap/écart cols |
+| 📊 Analyseur de deal | Pick a listing, slide offer/financing/unit-mix → live projection; mini price-history chart; **🏷️ Valorisation** section (fundamental cap band + prix cible @ TGA + DSCR "valeur bancable" + comparables + reconciliation); **🧾 Dépenses déclarées** panel (Centris itemized partial opex) |
 | 🏘️ Loyers            | Cohort medians + box-plots                                      |
 | 📡 Signal régional   | Registre foncier: ratio distress + YoY transfers per region     |
-| 📖 Méthode           | Lépine vocabulary explainer (for the sister)                    |
+| 📖 Méthode           | Lépine vocabulary explainer, incl. the two valuation methods    |
 
 Data refreshes when the SQLite file changes. Reload the browser tab after a crawl.
 
@@ -338,9 +366,16 @@ Checklist (so the new source plugs into everything cleanly):
 
 ---
 
-## 11. Automated nightly job (launchd)
+## 11. Automated jobs (launchd)
 
-Runs the weekly full-refresh sequence (§2) every night at 03:00 without you touching anything. Sends an ntfy.sh push if any step fails.
+Two agents run the whole refresh pipeline without you touching anything. Each sends an ntfy.sh push if any step fails.
+
+| Agent | Schedule | Runs | Script |
+|-------|----------|------|--------|
+| `com.qc-screener.nightly` | Daily **03:00** | crawl `--full` → prune → extract → notify | `scripts/nightly.sh` |
+| `com.qc-screener.weekly`  | Sunday **04:00** | rents fetch + `schl refresh --force` + `macro refresh --force` | `scripts/weekly.sh` |
+
+(Weekly is at 04:00 so it never overlaps the 03:00 nightly on the DB.)
 
 ### One-time install
 
@@ -352,35 +387,51 @@ export ANTHROPIC_API_KEY=sk-ant-...
 EOF
 chmod 600 ~/.qc-screener.env
 
-# 2. Install the launchd agent
+# 2. Install BOTH launchd agents
 ./scripts/install-launchd.sh
 ```
 
-The installer copies `scripts/com.qc-screener.nightly.plist.template` to `~/Library/LaunchAgents/com.qc-screener.nightly.plist`, substituting the project path, then `launchctl load`s it. It refuses to install if `.venv/bin/qc-screener` is missing or `~/.qc-screener.env` doesn't exist.
+The installer renders `scripts/com.qc-screener.{nightly,weekly}.plist.template` into `~/Library/LaunchAgents/`, substituting the project path, then `launchctl load`s each. Idempotent — re-run to pick up path or plist changes. It refuses to install if `.venv/bin/qc-screener` is missing or `~/.qc-screener.env` doesn't exist.
 
-### What it runs (in `scripts/nightly.sh`)
+### What they run
 
+`scripts/nightly.sh`:
 ```
-crawl --source all --full   # ~20 min
+crawl --source all --full   # ~20 min (awake); prune, extract, notify follow
 prune --days 7              # <1 s
 extract --all               # ~15 s + LLM cost
-notify --scan               # ~15 s
+notify --scan               # ~15 s  (includes the 👀 watchlist tier)
 ```
 
-Each step runs independently — a failed `crawl` doesn't skip `notify` (the notify step works on the last-known DB state, and silent failure is worse than a slightly stale notification). Overall exit code = failure count.
+`scripts/weekly.sh`:
+```
+rents fetch --source kijiji   # market rent comps
+schl refresh --force          # StatCan vacancy + rent growth  (--force is mandatory)
+macro refresh --force         # Registre foncier sales/mortgages/distress  (--force is mandatory)
+```
+
+Each step runs independently — a failed step doesn't skip the rest (silent failure is worse than a slightly stale downstream). Overall exit code = failure count.
 
 ### Verify + test-run
 
 ```bash
-# Confirm launchd registered it
+# Confirm launchd registered both
 launchctl list | grep qc-screener
 
-# Fire it manually right now (does NOT wait for 03:00)
+# Fire one manually right now (does NOT wait for the schedule)
 launchctl start com.qc-screener.nightly
+launchctl start com.qc-screener.weekly
 
-# Watch the log
+# Watch the logs
 tail -f data/logs/nightly-$(date +%Y-%m-%d).log
+tail -f data/logs/weekly-$(date +%Y-%m-%d).log
 ```
+
+### ⚡ Power conditions (important — this is the #1 failure mode)
+
+The scheduled run only completes cleanly if, at the fire time, the Mac is: powered on, **logged into the GUI session** (locked screen OK; logged out is NOT — agents don't load), and **awake + staying awake** for the run. `nightly.sh`/`weekly.sh` re-exec under `caffeinate -i` to block *idle* sleep once started — but **`caffeinate` cannot override a closed lid** (that sleeps unless in clamshell mode with external display + power), and on **battery** the machine still deep-sleeps in ~45 s cycles. A sleep-fragmented crawl smears a ~20-min run across many hours with a `RemoteProtocolError`/`ReadTimeout` retry storm.
+- **For a reliable run: leave the Mac plugged in with the lid open overnight.** A scheduled wake (`sudo pmset repeat wake MTWRFSU 02:55:00`) helps the machine be awake at 03:00.
+- Diagnose after the fact with `pmset -g log | grep -E 'Wake|Sleep|DarkWake'` around the run window — repeated DarkWake→Sleep pairs on `Using BATT` = it slept through it.
 
 ### Failure notification
 
@@ -397,18 +448,14 @@ launchd's `StartCalendarInterval` fires at the next wake-up if the Mac was aslee
 ### Disable / uninstall
 
 ```bash
-./scripts/uninstall-launchd.sh     # unload + remove plist; keeps ~/.qc-screener.env and logs
+./scripts/uninstall-launchd.sh     # unload + remove BOTH plists; keeps ~/.qc-screener.env and logs
 
-# Or temporarily pause without removing:
-launchctl unload ~/Library/LaunchAgents/com.qc-screener.nightly.plist
+# Or temporarily pause one without removing:
+launchctl unload ~/Library/LaunchAgents/com.qc-screener.weekly.plist
 # Resume:
-launchctl load ~/Library/LaunchAgents/com.qc-screener.nightly.plist
+launchctl load ~/Library/LaunchAgents/com.qc-screener.weekly.plist
 ```
 
-### Not automated (still manual — see §3)
+### Still manual (not in either agent)
 
-The nightly job intentionally omits weekly/monthly data pipelines:
-- `rents fetch --source kijiji` / `rents fetch --source logisquebec` — rent comps
-- `macro refresh` / `schl refresh` — Registre foncier + StatCan
-
-These change slowly enough that a nightly run would be wasted requests. If you want them automated too, add a second launchd plist with `StartCalendarInterval` set to a specific day/hour (e.g. `Weekday: 0` for Sunday, `Day: 1` for monthly on the 1st).
+- `rents fetch --source logisquebec --max-listings 250` — LogisQuébec rent comps (slow, ~12 min; run monthly by hand — §3). Everything else is now covered by the nightly or weekly agent.
