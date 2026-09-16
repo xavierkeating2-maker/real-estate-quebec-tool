@@ -116,36 +116,30 @@ def _format_drop(
     )
 
 
-def _is_near_miss(verdict, floor: float) -> bool:
-    """Vrai si l'annonce est un « quasi-passer » du tier watchlist: elle echoue
-    UNIQUEMENT sur le cashflow (MRB, prix/eval, logements passent) et de peu —
-    cashflow dans [floor, 0). MRB doit etre evaluable (pas un pass_partial
-    deguise). `floor` est en $/porte/mois (negatif)."""
+def _is_near_miss(verdict, criteria: LepineCriteria, band: float) -> bool:
+    """Vrai si l'annonce est un « quasi-passer » du tier watchlist: elle passe
+    tous les criteres SAUF le plancher TGA, et de peu — cap dans
+    [min_cap_rate - band, min_cap_rate). Bon actif au rendement juste sous la
+    cible, a surveiller pour une baisse de prix. MRB doit etre evaluable."""
     if verdict.status != "fail":
         return False
     false_checks = {k for k, ok in verdict.checks.items() if ok is False}
-    if false_checks != {"cashflow_per_door"}:
+    if false_checks != {"cap_rate"}:
         return False
     if verdict.checks.get("mrb") is not True:
         return False
-    cf = verdict.metrics.estimated_cashflow_per_door_month
-    return cf is not None and floor <= cf < 0
+    cap = verdict.metrics.cap_rate
+    return cap is not None and (criteria.min_cap_rate - band) <= cap < criteria.min_cap_rate
 
 
-def _breakeven_price(verdict, criteria: LepineCriteria) -> float | None:
-    """Prix demande auquel le cashflow atteindrait 0 (toutes hypotheses egales
-    par ailleurs). Le NOI est independant du prix; seule la dette varie:
-        cashflow = NOI - prix*(1-mise) * constante_hypothecaire_annuelle
-    => prix_CF0 = NOI / ((1-mise) * constante). Comme MRB et prix/eval ne font
-    que s'ameliorer quand le prix baisse, c'est le prix de « graduation »."""
+def _target_cap_price(verdict, criteria: LepineCriteria) -> float | None:
+    """Prix demande auquel le TGA atteindrait le plancher cible. Le NOI est
+    independant du prix: cap = NOI/prix => prix_cible = NOI / min_cap_rate.
+    C'est le prix de « graduation » (a viser en negociation)."""
     noi = verdict.metrics.estimated_noi
-    if noi is None or noi <= 0:
+    if noi is None or noi <= 0 or criteria.min_cap_rate <= 0:
         return None
-    k = _monthly_mortgage_payment(1.0, criteria.mortgage_rate, criteria.amortization_years) * 12
-    denom = (1 - criteria.down_payment_ratio) * k
-    if denom <= 0:
-        return None
-    return noi / denom
+    return noi / criteria.min_cap_rate
 
 
 def _format_watch(listing: Listing, verdict, criteria: LepineCriteria) -> Notification:
@@ -153,19 +147,19 @@ def _format_watch(listing: Listing, verdict, criteria: LepineCriteria) -> Notifi
     units = listing.units or "?"
     city = listing.city or "?"
     price = f"{listing.asking_price:,.0f}$" if listing.asking_price else "?"
-    title = f"👀 Quasi-Lépine · {city} {units}-plex {price}"
+    title = f"👀 Quasi-cible · {city} {units}-plex {price}"
     parts = []
-    if m.estimated_cashflow_per_door_month is not None:
-        parts.append(f"CF {m.estimated_cashflow_per_door_month:,.0f}$/porte/mois")
+    if m.cap_rate is not None:
+        parts.append(f"TGA {m.cap_rate:.1%} (cible {criteria.min_cap_rate:.1%})")
     if m.mrb:
         parts.append(f"MRB {m.mrb:.1f}")
     if m.price_to_eval:
         parts.append(f"prix/éval {m.price_to_eval:.2f}")
-    be = _breakeven_price(verdict, criteria)
-    if be and listing.asking_price:
-        disc = be / listing.asking_price - 1
-        parts.append(f"CF≥0 à ~{be:,.0f}$ ({disc*100:+.0f}%)")
-    body = " · ".join(parts) if parts else "Quasi-passer (cashflow legerement negatif)"
+    tp = _target_cap_price(verdict, criteria)
+    if tp and listing.asking_price:
+        disc = tp / listing.asking_price - 1
+        parts.append(f"TGA {criteria.min_cap_rate:.1%} à ~{tp:,.0f}$ ({disc*100:+.0f}%)")
+    body = " · ".join(parts) if parts else "Quasi-passer (TGA legerement sous la cible)"
     return Notification(
         kind="watch",
         listing=listing,
@@ -264,8 +258,8 @@ def scan(
                     notifications.append(_format_drop(
                         listing, verdict, last_price_notified, listing.asking_price,
                     ))
-        elif include_watchlist and _is_near_miss(verdict, notify_cfg.watchlist_cashflow_floor):
-            # WATCHLIST — quasi-passer (echoue seulement sur cashflow, de peu).
+        elif include_watchlist and _is_near_miss(verdict, criteria, notify_cfg.watchlist_cap_band):
+            # WATCHLIST — quasi-passer (echoue seulement sur le plancher TGA, de peu).
             # On ne watchliste pas une annonce deja notifiee comme passer (elle
             # a « regresse » — ne pas re-pinger) ni deja watchlistee. La
             # graduation en vrai pass re-alertera via la branche NEW (notified_at

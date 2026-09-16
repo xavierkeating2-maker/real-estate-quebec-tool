@@ -80,12 +80,13 @@ class NotifyConfig:
     drop_threshold_pct: float = 1.0
     # Fenetre (jours) pour considerer un drop comme "recent".
     drop_window_days: int = 30
-    # Tier "watchlist" (👀): annonces qui passent MRB + prix/eval + logements mais
-    # echouent UNIQUEMENT sur le cashflow, et seulement de peu. Plancher en
-    # $/porte/mois: on alerte les quasi-passers dans [floor, 0). A -75 ≈ 12
-    # candidats dans un rayon de 100 km (marche 2026-08); descendre le plancher
-    # elargit vite (−150 → ~31). Ce sont les annonces a negocier a la baisse.
-    watchlist_cashflow_floor: float = -75.0
+    # Tier "watchlist" (👀): annonces qui passent tous les criteres SAUF le
+    # plancher TGA, et de peu — cap dans [min_cap_rate - band, min_cap_rate).
+    # Ce sont de bons actifs dont le rendement est juste sous ta cible: a
+    # surveiller pour une baisse de prix. `band` en points de cap (0.005 = 0.5pt
+    # → ~29 candidats dans 100 km, marche 2026-09). Remplace l'ancien plancher
+    # cashflow, rendu inerte par le plancher TGA (le cap subsume le cashflow).
+    watchlist_cap_band: float = 0.005
 
     @staticmethod
     def topic_from_env() -> str | None:
