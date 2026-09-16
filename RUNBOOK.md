@@ -108,10 +108,12 @@ Price-history notes:
 .venv/bin/qc-screener notify --scan --limit 1             # send one real ping to your phone
 ```
 
+**What "passes" means (screen criteria, `LepineCriteria` in `config.py`):** a listing passes when it clears MRB ≤ 12, prix/éval ≤ 1.20, units ≥ 2, **cap-rate (TGA) ≥ 5.5%** (leverage-independent asset-yield floor — the primary quality filter), and cashflow ≥ 0 at the reference financing (**25% down / 5.0% / 30yr**). NOI uses dynamic per-listing assumptions — expense ratio by units/age, SCHL vacancy by city, real taxes when known — the same NOI the Analyseur shows. Note: at that financing the cashflow-breakeven cap (4.83%) is below the 5.5% cap floor, so the cap floor is the binding quality gate. Tune any of these in `config.py`; the Analyseur has its own independent sliders.
+
 **Notification triggers (three tiers):**
 - 🆕 **NEW** — active listing passing Lépine that has never been notified (`notified_at IS NULL`). Sent at **default** priority.
 - 📉 **DROP** — Lépine passer whose `asking_price < last_price_notified` by ≥ `--drop-threshold-pct` (default 1 %). Sent at **high** priority when drop ≥ 5 %.
-- 👀 **WATCH (watchlist)** — a *near-miss*: passes MRB + prix/éval + units but fails **only** on cashflow, and only marginally (cashflow in `[watchlist_cashflow_floor, 0)`, floor = −75 $/door/mo in `NotifyConfig`). Sent at **low** priority. The body includes the **break-even price** (`CF≥0 à ~X$, −Y%`) — the price to negotiate toward, since MRB & prix/éval only improve as price drops.
+- 👀 **WATCH (watchlist)** — a *near-miss*: passes every criterion **except the cap-rate (TGA) floor**, and only just — cap in `[min_cap_rate − watchlist_cap_band, min_cap_rate)` (band = 0.5 pt in `NotifyConfig`). Good assets whose yield is just under your bar, to watch for a price cut. Sent at **low** priority. Body shows the **target-cap price** (`TGA 5.5% à ~X$, −Y%`) — the price that would hit your yield floor, i.e. the negotiate target (NOI is price-independent, so a lower price only raises the cap).
 
 **Gates:**
 - `notified_at` (set on first NEW/DROP send, never cleared) suppresses re-notification of existing passers.

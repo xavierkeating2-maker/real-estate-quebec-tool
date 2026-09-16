@@ -14,10 +14,6 @@ Transient network drops kept losing work: the 2026-08-15 nightly died mid-crawl 
 
 **Still deferred (no evidence they need it):** DuProprio, ProprioDirect, and `llm_extract` have no retry. They've crawled/extracted cleanly every night — the per-source and per-listing guards already contain their blips, and the launchd job catches up on wake. Add retry there only if one starts failing repeatedly.
 
-### Tune the notify cashflow gate to real financing *(filed 2026-08-29)*
-
-The binding notify filter is `min_cashflow_per_door >= 0`, computed on FIXED assumptions (20% down, 5.5% rate, 40% expense ratio, 5% vacancy) via `compute_metrics`/`LepineCriteria`. Funnel (2026-08-29): within 100km, 3,346 active → only 22 pass + 8 partial; **cashflow blocks 3,154, MRB blocks 3,069** (they overlap; MRB cap of 12 is NON-binding — raising it 10→20 adds ~1 listing). So the scarcity is the cashflow gate × an expensive market, not the thresholds. Options when revisiting: (a) drive the gate off the user's real financing (e.g. 25% down, or their actual rate) — could flip many near-misses positive; (b) allow a small negative floor for value-add/rent-reset plays (Lépine permits these); (c) make the notify gate use the same dynamic SCHL vacancy / expense-ratio-by-age defaults the Analyseur already uses, instead of the static LepineCriteria. Partially addressed by the watchlist tier (below) which surfaces the marginal-negative near-misses; full fix is financing-aware screening. User deferred 2026-08-29 ("we'll work on cash flow another time").
-
 ### Personal Tax Considerations (ex. mortgage payment deductions)
 
 
@@ -25,6 +21,12 @@ The binding notify filter is `min_cashflow_per_door >= 0`, computed on FIXED ass
 
 - **Rent-comp coverage for small cities** *(filed 2026-06-19)*
   Still thin as of 2026-08-16 — 82 of 93 cities have <5 comps: Trois-Rivières (n=3), Lévis (n=8), Drummondville (n=1). The 882-comp sample spreads too thin across 8K apartments. Options: (a) raise crawl to 1000+ listings (~50 min); (b) targeted crawl by region — walk `/a-louer/<region>` or filter sitemap URLs by city slug; (c) cross-city interpolation (nearest metro's cohort as fallback). Option (b) is probably cleanest.
+
+- **Reconcile the two "cap" numbers** *(filed 2026-09-15)*
+  Post cap-floor screen, there are two implied caps: the screen's `Metrics.cap_rate` (dynamic SCHL vacancy per city) and the Annonces/Aubaines "Cap impl." column from `valuation.implied_cap_rate` (flat 5% vacancy, standardized). Same listing can show slightly different caps in the table vs. what pass/fail used. Options: (a) switch the catalog column to the screen's `cap_rate` for consistency; (b) keep valuation standardized (it's deliberately assumption-flat for cohort comparability) but label them distinctly. Low stakes, but confusing if noticed.
+
+- **Value-add / rent-reset floor in the screen** *(filed 2026-09-15)*
+  Lépine permits value-add plays (buy sub-market rents, reset on turnover). The screen is static-revenue; a listing with high `rent_reset_potential` (LLM-extracted) but a cap just under the floor could be worth surfacing on projected stabilized rents, not current. Overlaps the TAL/régie item (phased reset). Would let the cap floor "see" upside.
 
 - **Deal-analyzer — TAL/régie constraints** *(filed 2026-06-21)*
   Quebec's Tribunal administratif du logement caps rent increases at ~2-4%/year and renters have strong tenure; the rent-reset thesis can only realize as units turn over. Add a `--rent-reset-years` flag (default 1 = immediate, 5 = phased over turnover horizon) that ramps stabilized revenue linearly from listing-reported to target. Refines PAT 1128857-style cases.
@@ -61,6 +63,11 @@ The binding notify filter is `min_cashflow_per_door >= 0`, computed on FIXED ass
 ---
 
 ## ✅ Done
+
+### 2026-09-15
+
+- **Screen on asset quality: cap-rate floor + real-financing gate** *(filed 2026-08-29, done 2026-09-15)*
+  Reworked the screen for a capital-unconstrained buyer (user has $6M+, can flex down payment — so a cashflow-per-door gate is gameable by delevering). Added a **leverage-independent `min_cap_rate` floor** (TGA = NOI/price, 5.5%) as the primary quality filter, tuned the reference financing to the real profile (down 20→25%, rate 5.5→5.0%, amort 25→30yr), and made `compute_metrics` use **dynamic per-listing** assumptions (expense ratio by units/age, SCHL vacancy by city, taxes-floor NOI via `valuation.estimate_noi` — single-source). `schl.load_rates`/`load_rent_growth` memoized (lru_cache) since compute_metrics now runs per-listing (was timing out without it). In-radius pass 24 → 57, now filtered on yield ≥5.5%. **Rate decision:** screen at a stable 5.0% (not live-prime 4.45% — you don't borrow amortizing multi-unit at bare prime); flagged CMHC MLI Select (~4%, 40-50yr amort, low down) as a real portfolio lever, deal-specific so not the default. **Watchlist redefined** cap-based: since the 5.5% floor > 4.83% cashflow-breakeven cap, the old cashflow near-miss band went empty; now 👀 = passes all but the TGA floor, cap in [floor−0.5pt, floor) (~28), body shows the target-cap price. Remaining open (see To-do): value-add/rent-reset floor; reconciling the two "cap" numbers (screen `cap_rate` uses dynamic vacancy; the Annonces `implied_cap` column from `valuation` uses flat 5%).
 
 ### 2026-08-29
 
