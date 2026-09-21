@@ -68,7 +68,12 @@ run_step() {
 
 run_step crawl   "$QCS" crawl --source all --full
 run_step prune   "$QCS" prune --days 7
-run_step extract "$QCS" extract --all
+# Cap new LLM extractions per night at 400 (~$1.10 max on Haiku @ ~$0.0027/call).
+# Normal churn is ~20-50 new listings/night, so this only bites on a runaway
+# (e.g. a prompt-version bump that invalidates the whole cache) — a hard spend
+# guard, not a throughput limit. A deliberate large backfill: run `extract --all`
+# by hand with a known budget.
+run_step extract "$QCS" extract --all --limit 400
 run_step notify  "$QCS" notify --scan
 
 echo ""

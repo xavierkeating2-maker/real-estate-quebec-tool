@@ -14,6 +14,10 @@ Transient network drops kept losing work: the 2026-08-15 nightly died mid-crawl 
 
 **Still deferred (no evidence they need it):** DuProprio, ProprioDirect, and `llm_extract` have no retry. They've crawled/extracted cleanly every night — the per-source and per-listing guards already contain their blips, and the launchd job catches up on wake. Add retry there only if one starts failing repeatedly.
 
+### Enable prompt caching on the LLM extractor *(filed 2026-09-21)*
+
+Measured 2026-09-21: extraction costs **~$0.00274/call** on Haiku 4.5, and **prompt caching is not working** — every call shows `cache_read=0`/`cache_write=0`, paying the full ~1,990-token system prompt each time. Cause: **Haiku's minimum cacheable prefix is 2,048 tokens** and our system prompt (`llm_extract.SYSTEM_PROMPT`) is just under it (~1,990). If it cached, per-call drops to ~$0.0011 (~60% off) → recurring ~$1-2/mo instead of ~$2-4/mo. **Do NOT just pad the prompt now** — any prompt edit bumps `SYSTEM_PROMPT_VERSION`, invalidating the ~4,700 already-paid extractions (~$17) and re-charging them all. Only worth doing bundled with a *deliberate* prompt revision we're already paying to re-run: at that point, push the prompt over 2,048 tokens AND add `cache_control` so the batch benefits. Until then, the `--limit 400` nightly guard caps runaway spend. (Also verify the cache_control is actually structured right once over the threshold — `usage.cache_read_input_tokens` should be >0 on calls 2+.)
+
 ### Personal Tax Considerations (ex. mortgage payment deductions)
 
 
