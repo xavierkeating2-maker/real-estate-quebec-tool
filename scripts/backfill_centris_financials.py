@@ -49,7 +49,7 @@ def main() -> int:
     ).fetchall()
     print(f"{len(rows)} fiches Centris à re-parser depuis le cache")
 
-    n_parsed = n_tax_new = n_dep = n_updated = n_no_cache = 0
+    n_parsed = n_tax_new = n_dep = n_updated = n_no_cache = n_desc = 0
     for source_id, payload in rows:
         try:
             old = Listing.model_validate_json(payload)
@@ -74,6 +74,11 @@ def main() -> int:
             updates["school_tax"] = new.school_tax
         if new.declared_expenses and new.declared_expenses != old.declared_expenses:
             updates["declared_expenses"] = new.declared_expenses
+        # Description: le selecteur Centris a migre vers div.remarks-text; on
+        # remplit quand le nouveau parse en trouve une et l'ancienne manquait
+        # (ou differe). Prerequis pour l'extraction LLM (revenue_basis/flags).
+        if new.description and new.description != old.description:
+            updates["description"] = new.description
 
         if (old.municipal_tax is None and new.municipal_tax is not None) or (
             old.school_tax is None and new.school_tax is not None
@@ -81,6 +86,8 @@ def main() -> int:
             n_tax_new += 1
         if new.declared_expenses:
             n_dep += 1
+        if new.description and not (old.description and len(old.description) >= 50):
+            n_desc += 1
 
         if not updates:
             continue
@@ -99,6 +106,7 @@ def main() -> int:
     print(f"parsés={n_parsed}  sans cache={n_no_cache}")
     print(f"taxes nouvellement récupérées={n_tax_new}")
     print(f"fiches avec dépenses déclarées={n_dep}")
+    print(f"descriptions récupérées={n_desc}")
     print(f"payloads {'à mettre à jour' if args.dry_run else 'mis à jour'}={n_updated}")
     if args.dry_run:
         print("(dry-run — rien écrit)")

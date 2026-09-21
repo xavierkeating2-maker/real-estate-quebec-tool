@@ -17,7 +17,7 @@ import anthropic
 
 CACHE_DIR = Path("data/cache/llm_extract")
 MODEL = "claude-haiku-4-5-20251001"
-SYSTEM_PROMPT_VERSION = "v1"   # bumper a chaque changement de prompt → invalide cache
+SYSTEM_PROMPT_VERSION = "v2"   # bumper a chaque changement de prompt → invalide cache
 
 SYSTEM_PROMPT = """Tu extrais des faits structures depuis des descriptions d'annonces multilogement au Quebec.
 
@@ -31,6 +31,16 @@ Tu reponds UNIQUEMENT avec un objet JSON valide (pas de markdown, pas d'explicat
 - vacant_unit_notes: liste des logements signales vacants ou bientot vacants (ex: "RDC dispo juillet 2026")
 - seller_motivation: phrase courte si motivation mentionnee (succession, demenagement, retraite, etc.), sinon null
 - rent_reset_potential: "low" / "medium" / "high" / "unknown" - haut si loyers explicitement sous le marche ou locataires longue-duree
+- revenue_basis: "actual" / "potential" / "none" / "unknown" - la base des revenus indiques:
+    "actual" = loyers en place, logements loues (revenus reels).
+    "potential" = revenus projetes/pro-forma, ou logements a completer/non loues/non termines.
+    "none" = aucun revenu locatif reel (terrain seul, batiment a demolir, sinistre total, vacant complet).
+    "unknown" = impossible a determiner depuis la description.
+- deal_flags: liste de drapeaux depuis cette liste FERMEE (n'invente AUCUNE autre valeur), [] si annonce normale:
+    "fire_damage" (sinistre/incendie), "teardown" (a demolir), "land_value_only" (vendu pour le terrain),
+    "project_to_complete" (projet a finaliser / logements non completes), "under_construction",
+    "new_construction" (neuf/construction recente), "major_renovation_required", "not_habitable",
+    "commercial_mixed_use" (usage mixte commercial + residentiel).
 - confidence: 0..1 - ta confiance globale dans l'extraction
 
 Regles:
@@ -40,17 +50,26 @@ Regles:
 - rent_reset_potential = "high" si la description dit explicitement "loyers sous le marche" / "potentiel d'augmentation" / "locataires longue duree depuis X ans".
 - rent_reset_potential = "medium" si les revenus sont mentionnes mais sans comparaison.
 - rent_reset_potential = "low" si la description suggere des loyers au marche.
+- revenue_basis = "none" (+ flags teardown/land_value_only/fire_damage selon le cas) quand le batiment n'a pas de valeur / est a demolir / sinistre / la vente concerne le terrain.
+- revenue_basis = "potential" quand les revenus sont "potentiels"/"projetes", ou pour un projet a completer / logements non termines / non loues.
+- revenue_basis = "actual" quand des loyers en place sont decrits.
 
 Exemples:
 
 INPUT: 4 logements: 3 1/2 loue 950$, 4 1/2 loue 1100$/mois, 5 1/2 loue 1200$, RDC propriete du vendeur (libre des juillet 2026). Revenus actuels 37 800$/an.
-OUTPUT: {"per_unit_rents":[950,1100,1200],"per_unit_sizes":["3 1/2","4 1/2","5 1/2"],"total_annual_revenue":37800,"renovations_done":[],"renovations_needed":[],"units_occupied":3,"vacant_unit_notes":["RDC libre des juillet 2026"],"seller_motivation":null,"rent_reset_potential":"unknown","confidence":0.92}
+OUTPUT: {"per_unit_rents":[950,1100,1200],"per_unit_sizes":["3 1/2","4 1/2","5 1/2"],"total_annual_revenue":37800,"renovations_done":[],"renovations_needed":[],"units_occupied":3,"vacant_unit_notes":["RDC libre des juillet 2026"],"seller_motivation":null,"rent_reset_potential":"unknown","revenue_basis":"actual","deal_flags":[],"confidence":0.92}
 
 INPUT: Triplex renove en 2019 (toiture, plomberie, electricite). Revenus actuels: 19 320$/annee. Locataires stables depuis plus de 10 ans. Loyers nettement sous le marche, fort potentiel d'optimisation.
-OUTPUT: {"per_unit_rents":[],"per_unit_sizes":[],"total_annual_revenue":19320,"renovations_done":["toiture 2019","plomberie 2019","electricite 2019"],"renovations_needed":[],"units_occupied":null,"vacant_unit_notes":[],"seller_motivation":null,"rent_reset_potential":"high","confidence":0.85}
+OUTPUT: {"per_unit_rents":[],"per_unit_sizes":[],"total_annual_revenue":19320,"renovations_done":["toiture 2019","plomberie 2019","electricite 2019"],"renovations_needed":[],"units_occupied":null,"vacant_unit_notes":[],"seller_motivation":null,"rent_reset_potential":"high","revenue_basis":"actual","deal_flags":[],"confidence":0.85}
+
+INPUT: Le batiment ayant subi des dommages majeurs par le feu, la vente concerne principalement le terrain. Le batiment existant, destine a etre demoli aux frais de l'acheteur, est repute sans valeur residuelle et vendu tel quel, sans garantie legale.
+OUTPUT: {"per_unit_rents":[],"per_unit_sizes":[],"total_annual_revenue":null,"renovations_done":[],"renovations_needed":[],"units_occupied":null,"vacant_unit_notes":[],"seller_motivation":null,"rent_reset_potential":"unknown","revenue_basis":"none","deal_flags":["fire_damage","teardown","land_value_only"],"confidence":0.9}
+
+INPUT: OPPORTUNITE D'INVESTISSEMENT -- PROJET A COMPLETER. Le batiment principal est un quadruplex comportant 3 logements non completes et un logement au sous-sol. Les travaux de renovation sont deja amorces, base solide pour un entrepreneur souhaitant finaliser le projet.
+OUTPUT: {"per_unit_rents":[],"per_unit_sizes":[],"total_annual_revenue":null,"renovations_done":["travaux amorces"],"renovations_needed":["logements a completer"],"units_occupied":null,"vacant_unit_notes":[],"seller_motivation":null,"rent_reset_potential":"unknown","revenue_basis":"potential","deal_flags":["project_to_complete"],"confidence":0.8}
 
 INPUT: Belle propriete bien entretenue dans secteur paisible. Pres des ecoles. Visite sur rendez-vous.
-OUTPUT: {"per_unit_rents":[],"per_unit_sizes":[],"total_annual_revenue":null,"renovations_done":[],"renovations_needed":[],"units_occupied":null,"vacant_unit_notes":[],"seller_motivation":null,"rent_reset_potential":"unknown","confidence":0.3}
+OUTPUT: {"per_unit_rents":[],"per_unit_sizes":[],"total_annual_revenue":null,"renovations_done":[],"renovations_needed":[],"units_occupied":null,"vacant_unit_notes":[],"seller_motivation":null,"rent_reset_potential":"unknown","revenue_basis":"unknown","deal_flags":[],"confidence":0.3}
 """
 
 
@@ -130,9 +149,17 @@ def apply_to_listing(listing_payload: dict, extracted: dict) -> dict:
     listing_payload["vacant_unit_notes"] = list(extracted.get("vacant_unit_notes") or [])
     listing_payload["seller_motivation"] = extracted.get("seller_motivation")
     listing_payload["rent_reset_potential"] = extracted.get("rent_reset_potential")
+    listing_payload["revenue_basis"] = extracted.get("revenue_basis")
+    listing_payload["deal_flags"] = list(extracted.get("deal_flags") or [])
     listing_payload["extraction_confidence"] = extracted.get("confidence")
     listing_payload["extracted_at"] = datetime.now(timezone.utc).isoformat()
-    # Si l'annonce ne disait pas de revenue, prend l'extraction
-    if not listing_payload.get("annual_gross_revenue") and extracted.get("total_annual_revenue"):
+    # Si l'annonce ne disait pas de revenue, prend l'extraction — MAIS jamais
+    # des revenus pro-forma / inexistants (projet, sinistre): on ne promeut pas
+    # un revenu potentiel en revenu reel, sinon le cap/MRB devient fictif.
+    if (
+        not listing_payload.get("annual_gross_revenue")
+        and extracted.get("total_annual_revenue")
+        and extracted.get("revenue_basis") not in ("none", "potential")
+    ):
         listing_payload["annual_gross_revenue"] = float(extracted["total_annual_revenue"])
     return listing_payload

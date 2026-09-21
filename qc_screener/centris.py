@@ -373,9 +373,14 @@ def parse_detail(url: str, page_html: str) -> Listing:
         if title_node and value_node:
             characteristics[title_node.text(strip=True)] = value_node.text(strip=True)
 
-    # Description complete (la meta SEO est tronquee).
+    # Description complete (la meta SEO est tronquee). Centris a migre le
+    # conteneur vers `div.remarks-text` (#property-public-remarks-container);
+    # l'ancien `itemprop="description"` sert de fallback (~4% des fiches).
     description: str | None = None
-    desc_node = tree.css_first('div[itemprop="description"]')
+    desc_node = (
+        tree.css_first("div.remarks-text")
+        or tree.css_first('div[itemprop="description"]')
+    )
     if desc_node:
         description = desc_node.text(strip=True) or None
 

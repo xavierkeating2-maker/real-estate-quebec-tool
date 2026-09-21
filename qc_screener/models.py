@@ -66,6 +66,14 @@ class Listing(BaseModel):
     vacant_unit_notes: list[str] = Field(default_factory=list)
     seller_motivation: str | None = None
     rent_reset_potential: str | None = None                          # low/medium/high/unknown
+    # Base des revenus indiques: actual / potential / none / unknown. Sert a
+    # exclure du screen les annonces dont le "revenu" n'est pas reel (projet,
+    # sinistre) — leur cap/MRB serait fictif.
+    revenue_basis: str | None = None
+    # Drapeaux de situation (liste fermee): fire_damage, teardown,
+    # land_value_only, project_to_complete, under_construction, new_construction,
+    # major_renovation_required, not_habitable, commercial_mixed_use.
+    deal_flags: list[str] = Field(default_factory=list)
     extraction_confidence: float | None = None
     extracted_at: datetime | None = None
 

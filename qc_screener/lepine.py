@@ -57,10 +57,38 @@ def compute_metrics(listing: Listing, c: LepineCriteria) -> Metrics:
     return m
 
 
+# Drapeaux (LLM) qui rendent le "revenu" fictif → cap/MRB non fiables. Une
+# annonce ainsi marquee est EXCLUE des passers (mais reste visible + flaggee).
+_INCOME_DISQUALIFYING_FLAGS = frozenset({
+    "fire_damage", "teardown", "land_value_only", "project_to_complete",
+    "under_construction", "not_habitable",
+})
+
+
+def _income_is_real(listing: Listing) -> bool | None:
+    """None si non evaluable (pas d'extraction LLM). False si l'annonce est un
+    terrain/projet/sinistre (revenu fictif). True sinon."""
+    if listing.revenue_basis is None and not listing.deal_flags:
+        return None  # pas encore extrait — ne pas disqualifier sur l'absence de donnee
+    if listing.revenue_basis in ("none", "potential"):
+        return False
+    if any(f in _INCOME_DISQUALIFYING_FLAGS for f in listing.deal_flags):
+        return False
+    return True
+
+
 def screen(listing: Listing, c: LepineCriteria) -> ScreenVerdict:
     m = compute_metrics(listing, c)
     checks: dict[str, bool | None] = {}
     reasons: list[str] = []
+
+    # Gate: exclure les annonces sans revenu reel (terrain/projet/sinistre).
+    # Un check False ici force le statut "fail" via all_decided_pass.
+    income_real = _income_is_real(listing)
+    checks["income_real"] = income_real
+    if income_real is False:
+        flags = ", ".join(listing.deal_flags) or listing.revenue_basis or "revenu non reel"
+        reasons.append(f"Revenu non reel — exclu ({flags})")
 
     if listing.units is None:
         checks["min_units"] = None
