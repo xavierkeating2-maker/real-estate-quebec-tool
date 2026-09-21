@@ -22,6 +22,9 @@ Transient network drops kept losing work: the 2026-08-15 nightly died mid-crawl 
 - **Rent-comp coverage for small cities** *(filed 2026-06-19)*
   Still thin as of 2026-08-16 — 82 of 93 cities have <5 comps: Trois-Rivières (n=3), Lévis (n=8), Drummondville (n=1). The 882-comp sample spreads too thin across 8K apartments. Options: (a) raise crawl to 1000+ listings (~50 min); (b) targeted crawl by region — walk `/a-louer/<region>` or filter sitemap URLs by city slug; (c) cross-city interpolation (nearest metro's cohort as fallback). Option (b) is probably cleanest.
 
+- **Use the `commercial_mixed_use` flag instead of the >$42k/door heuristic** *(filed 2026-09-21)*
+  The valuation cohort filter (`_MAX_RESID_REV_PER_DOOR = 42_000`) and the Analyseur ⚠mixte warning both guess mixed-use from revenue/door. The LLM now emits a real `commercial_mixed_use` deal_flag read from the description — more accurate. Swap the heuristic for the flag (keep the heuristic as fallback for un-extracted listings). Would also let the screen underwrite mixed-use separately rather than trusting per-door metrics.
+
 - **Reconcile the two "cap" numbers** *(filed 2026-09-15)*
   Post cap-floor screen, there are two implied caps: the screen's `Metrics.cap_rate` (dynamic SCHL vacancy per city) and the Annonces/Aubaines "Cap impl." column from `valuation.implied_cap_rate` (flat 5% vacancy, standardized). Same listing can show slightly different caps in the table vs. what pass/fail used. Options: (a) switch the catalog column to the screen's `cap_rate` for consistency; (b) keep valuation standardized (it's deliberately assumption-flat for cohort comparability) but label them distinctly. Low stakes, but confusing if noticed.
 
@@ -63,6 +66,12 @@ Transient network drops kept losing work: the 2026-08-15 nightly died mid-crawl 
 ---
 
 ## ✅ Done
+
+### 2026-09-21
+
+- **LLM flags non-income listings (teardown / project / pro-forma) → excluded from screen** *(filed + done 2026-09-21)*
+  Fire-damaged teardowns and unfinished projects carry a nominal `annual_gross_revenue` that's fiction, so they topped the cap ranking (the 12-14% "deals" were all artifacts). The LLM extraction now reads the description and returns `revenue_basis` (actual/potential/none/unknown) + `deal_flags` (fire_damage, teardown, land_value_only, project_to_complete, under_construction, new_construction, major_renovation_required, not_habitable, commercial_mixed_use). `screen()` gained an `income_real` gate: revenue_basis in {none,potential} or a disqualifying flag ⇒ excluded from pass (kept visible + flagged, not notified); not-yet-extracted stays eligible; mixed_use/new_construction/major_reno are flagged but NOT auto-excluded. `apply_to_listing` no longer promotes pro-forma revenue into `annual_gross_revenue`. Streamlit: 🚩 Situation column (Annonces) + red banner (Analyseur). Verified live on Haiku (19815324 fire, 12581613 project, 25371019 teardown all → revenue_basis=none).
+  **PREREQUISITE FIX (was the real blocker):** the Centris **description** selector had silently broken — captured on only **4%** of listings (183/4,339); Centris moved `div[itemprop=description]` → `div.remarks-text`. Without descriptions the LLM had nothing to read. Fixed the selector (old as fallback) and backfilled from cache (no recrawl): **4% → 94%** (6,033 recovered). Same failure pattern as the tax-markup bug — worth a periodic audit of Centris selectors after their redesigns.
 
 ### 2026-09-15
 

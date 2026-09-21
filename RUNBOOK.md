@@ -110,6 +110,8 @@ Price-history notes:
 
 **What "passes" means (screen criteria, `LepineCriteria` in `config.py`):** a listing passes when it clears MRB ≤ 12, prix/éval ≤ 1.20, units ≥ 2, **cap-rate (TGA) ≥ 5.5%** (leverage-independent asset-yield floor — the primary quality filter), and cashflow ≥ 0 at the reference financing (**25% down / 5.0% / 30yr**). NOI uses dynamic per-listing assumptions — expense ratio by units/age, SCHL vacancy by city, real taxes when known — the same NOI the Analyseur shows. Note: at that financing the cashflow-breakeven cap (4.83%) is below the 5.5% cap floor, so the cap floor is the binding quality gate. Tune any of these in `config.py`; the Analyseur has its own independent sliders.
 
+**Non-income exclusion (LLM):** listings the LLM flags as not a real income property — `revenue_basis` in {`none`,`potential`} or a disqualifying `deal_flag` (fire_damage, teardown, land_value_only, project_to_complete, under_construction, not_habitable) — are **excluded from passers and notifications** (their cap/MRB are computed on fictional revenue). They stay visible in Streamlit with a 🚩 flag. Not-yet-extracted listings are never disqualified on missing data; `commercial_mixed_use` / `new_construction` / `major_renovation_required` are flagged but not excluded. This depends on descriptions being scraped (see §7) + `extract` having run.
+
 **Notification triggers (three tiers):**
 - 🆕 **NEW** — active listing passing Lépine that has never been notified (`notified_at IS NULL`). Sent at **default** priority.
 - 📉 **DROP** — Lépine passer whose `asking_price < last_price_notified` by ≥ `--drop-threshold-pct` (default 1 %). Sent at **high** priority when drop ≥ 5 %.
@@ -315,7 +317,9 @@ Note: this only works if the listing is still on page 1 of the search results. I
 
 Source modules: `qc_screener/{duproprio,proprio_direct,centris,kijiji,logisquebec,registre_foncier,schl}.py`.
 
-**Centris financials (fixed 2026-08):** the tax parser matched only Centris's *old* markup and was silently failing on ~92% of listings. Now BEM-aware (`centris._taxes` / `_bem_yearly_rows`), so taxes are extracted on ~97% (feeds the `known_taxes` NOI branch). Also captures `Listing.declared_expenses` (itemized *partial* opex — energy/insurance/snow, excludes taxes/mgmt/reserves; **not** a total, shown in the Analyseur). Re-parse cached pages without a recrawl via `scripts/backfill_centris_financials.py`.
+**Centris parser fixes (2026-08/09) — audit after each Centris redesign:** two selectors had silently broken and were re-fixed from cached HTML (no recrawl) via `scripts/backfill_centris_financials.py`:
+- **Taxes** (Aug): matched only the *old* markup → now BEM-aware (`_taxes` / `_bem_yearly_rows`), ~97% coverage; feeds the `known_taxes` NOI branch. Also captures `Listing.declared_expenses` (itemized *partial* opex — energy/insurance/snow, excludes taxes/mgmt/reserves; **not** a total, shown in the Analyseur).
+- **Descriptions** (Sep): `div[itemprop="description"]` → `div.remarks-text`; was captured on only 4% of Centris → now 94%. This is the **prerequisite for the LLM extraction** (`revenue_basis` / `deal_flags`) — no description, no flags.
 
 ---
 
@@ -328,10 +332,10 @@ Source modules: `qc_screener/{duproprio,proprio_direct,centris,kijiji,logisquebe
 | Tab                  | What it shows                                                   |
 |----------------------|-----------------------------------------------------------------|
 | 🏠 Aperçu            | Catalog totals (in-radius), top-5 by prix/éval and MRB          |
-| 🔍 Annonces          | Filterable table (source, units, price, distance), Lépine badge, Δ prix 30j, **cap implicite + écart vs marché** cols, "sous le marché de cohorte" filter |
+| 🔍 Annonces          | Filterable table (source, units, price, distance), Lépine badge, Δ prix 30j, **cap implicite + écart vs marché** cols, **🚩 Situation** col (LLM deal-flags), "sous le marché de cohorte" filter |
 | 🗺️ Carte             | OpenStreetMap with all geolocated listings, colorable by metric |
 | 💎 Aubaines          | Scatter prix/éval × MRB, Lépine sweet-spot shaded; same cap/écart cols |
-| 📊 Analyseur de deal | Pick a listing, slide offer/financing/unit-mix → live projection; mini price-history chart; **🏷️ Valorisation** section (fundamental cap band + prix cible @ TGA + DSCR "valeur bancable" + comparables + reconciliation); **🧾 Dépenses déclarées** panel (Centris itemized partial opex) |
+| 📊 Analyseur de deal | Pick a listing, slide offer/financing/unit-mix → live projection; mini price-history chart; **🏷️ Valorisation** section (fundamental cap band + prix cible @ TGA + DSCR "valeur bancable" + comparables + reconciliation); **🧾 Dépenses déclarées** panel (Centris itemized partial opex); **🚩 red banner** when the listing is a teardown/project/pro-forma (excluded, metrics unreliable) |
 | 🏘️ Loyers            | Cohort medians + box-plots                                      |
 | 📡 Signal régional   | Registre foncier: ratio distress + YoY transfers per region     |
 | 📖 Méthode           | Lépine vocabulary explainer, incl. the two valuation methods    |
