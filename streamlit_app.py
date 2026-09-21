@@ -117,6 +117,8 @@ def load_listings() -> pd.DataFrame:
             "renovations_done": L.renovations_done,
             "renovations_needed": L.renovations_needed,
             "rent_reset_potential": L.rent_reset_potential,
+            "revenue_basis": L.revenue_basis,
+            "deal_flags": L.deal_flags,
             "seller_motivation": L.seller_motivation,
             "extracted_revenue": (sum(L.per_unit_rents) * 12) if L.per_unit_rents else None,
             "extraction_confidence": L.extraction_confidence,
@@ -473,12 +475,29 @@ with tab_annonces:
         view["drop_abs"] = None
     STATUS_BADGE = {"pass": "✅ Pass", "pass_partial": "⚠️ Partiel", "fail": "❌"}
     view = view.assign(status_badge=view["status"].map(STATUS_BADGE).fillna("—"))
+
+    # 🚩 Situation — drapeaux LLM (terrain/projet/sinistre/mixte). Rend visible
+    # pourquoi une annonce au "cap" alléchant est en réalité exclue.
+    _FLAG_EMOJI = {
+        "fire_damage": "🔥", "teardown": "🏚️", "land_value_only": "🌳",
+        "project_to_complete": "🚧", "under_construction": "🚧",
+        "new_construction": "🆕", "major_renovation_required": "🔧",
+        "not_habitable": "⛔", "commercial_mixed_use": "🏬",
+    }
+    def _situation(row):
+        flags = row.get("deal_flags") or []
+        s = " ".join(f"{_FLAG_EMOJI.get(f,'🚩')}{f}" for f in flags)
+        rb = row.get("revenue_basis")
+        if rb in ("none", "potential"):
+            s = f"⚠️revenu:{rb} " + s
+        return s.strip()
+    view = view.assign(situation=view.apply(_situation, axis=1))
     cols = [
         "source", "source_id", "city", "distance_km", "units", "year_built",
         "asking_price", "drop_pct", "municipal_evaluation", "price_to_eval",
         "annual_gross_revenue", "mrb", "implied_cap", "val_vs_price",
         "cf_per_door_month",
-        "taxes_total", "land_share", "date_posted", "status_badge", "url",
+        "taxes_total", "land_share", "date_posted", "status_badge", "situation", "url",
     ]
     st.dataframe(
         view[cols],
@@ -513,6 +532,13 @@ with tab_annonces:
             "status_badge": st.column_config.TextColumn(
                 "Lépine",
                 help="✅ Pass = MRB + prix/éval OK · ⚠️ Partiel = prix/éval OK mais revenu non divulgué (MRB incalculable) · ❌ Fail",
+            ),
+            "situation": st.column_config.TextColumn(
+                "🚩 Situation",
+                help="Drapeaux LLM lus dans la description: terrain/à démolir, "
+                     "projet à compléter, sinistre, usage mixte, etc. "
+                     "« revenu:none/potential » = le revenu affiché n'est pas réel "
+                     "→ l'annonce est exclue des passers.",
             ),
         },
         hide_index=True,
@@ -715,6 +741,21 @@ with tab_analyse:
                             format_func=lambda i: choices[i])
         sid = df_idx.index[idx]
         listing_row = df_idx.iloc[idx]
+
+        # Bandeau: annonce sans revenu réel (terrain/projet/sinistre) → exclue
+        # du screen; ses cap/MRB ne veulent rien dire tels quels.
+        _rb = listing_row.get("revenue_basis")
+        _flags = listing_row.get("deal_flags") or []
+        _DISQ = {"fire_damage", "teardown", "land_value_only",
+                 "project_to_complete", "under_construction", "not_habitable"}
+        if _rb in ("none", "potential") or (set(_flags) & _DISQ):
+            st.error(
+                f"🚩 **Pas un immeuble à revenus « clé en main ».** Drapeaux : "
+                f"{', '.join(_flags) or _rb}. Le revenu affiché n'est pas réel "
+                f"(base : {_rb}) — **cap/MRB/cashflow ci-dessous ne sont pas fiables** "
+                "et cette annonce est exclue des passers Lépine. À traiter comme "
+                "terrain/projet (sortie de valorisation différente)."
+            )
 
         # Panneau historique de prix (si >1 point observe)
         ph = load_price_history(listing_row["source"], sid)
