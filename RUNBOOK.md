@@ -239,6 +239,13 @@ Note: the radius was shortened from 175 km → 100 km (2026-08) so alerts stay w
 # Inspect rent comps
 .venv/bin/qc-screener rents medians --city Montréal --min-samples 5
 
+# Fill rent cohorts for specific/thin cities (LogisQuébec)
+.venv/bin/qc-screener rents fetch --source logisquebec --cities "drummondville,sorel,granby"
+.venv/bin/qc-screener rents fetch --source logisquebec --target-gaps   # auto-target in-radius cities with <5 comps
+# Note: normalize_city converges slug/title/borough forms (sorel-tracy==Sorel-Tracy;
+# Rosemont/Plateau/Chomedey→Montréal/Laval). Re-apply to stored comps after a change:
+.venv/bin/qc-screener rents renormalize
+
 # Macro / regional heat
 .venv/bin/qc-screener macro regions --months 6                       # tighter window
 
@@ -411,10 +418,12 @@ notify --scan               # ~15 s  (includes the 👀 watchlist tier)
 
 `scripts/weekly.sh`:
 ```
-rents fetch --source kijiji   # market rent comps
+rents fetch --source kijiji                                  # market rent comps (province-wide)
+rents fetch --source logisquebec --target-gaps --max-listings 300  # fill thin secondary-market cohorts
 schl refresh --force          # StatCan vacancy + rent growth  (--force is mandatory)
 macro refresh --force         # Registre foncier sales/mortgages/distress  (--force is mandatory)
 ```
+`--target-gaps` auto-finds in-radius cities that have active listings but <5 rent comps and fetches only those from LogisQuébec — self-maintaining, so the secondary markets where the passers actually live (Valleyfield, Sorel, Drummondville…) stay covered. Kijiji is province-wide and starves small towns.
 
 Each step runs independently — a failed step doesn't skip the rest (silent failure is worse than a slightly stale downstream). Overall exit code = failure count.
 

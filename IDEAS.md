@@ -23,8 +23,8 @@ Measured 2026-09-21: extraction costs **~$0.00274/call** on Haiku 4.5, and **pro
 
 ### Polish on existing tools
 
-- **Rent-comp coverage for small cities** *(filed 2026-06-19)*
-  Still thin as of 2026-08-16 — 82 of 93 cities have <5 comps: Trois-Rivières (n=3), Lévis (n=8), Drummondville (n=1). The 882-comp sample spreads too thin across 8K apartments. Options: (a) raise crawl to 1000+ listings (~50 min); (b) targeted crawl by region — walk `/a-louer/<region>` or filter sitemap URLs by city slug; (c) cross-city interpolation (nearest metro's cohort as fallback). Option (b) is probably cleanest.
+- **Rent-comp coverage — residual: zero-inventory towns** *(filed 2026-06-19, mostly done 2026-10-12)*
+  **Mostly done** (see Done 2026-10-12): normalization fixed + targeted LogisQuébec fill brought every top deal-city to ≥5 comps. **Residual:** ~19 tiny deal-towns (Louiseville, Val-Morin, Saint-Cuthbert, Saint-Gabriel, Yamaska, Massueville…) have **zero LogisQuébec rental inventory** — unreachable from that source. Options: (a) Kijiji city-targeting (needs location-ID discovery — Kijiji URLs are `/b-apartments-condos/<slug>/<locationID>`); (b) cross-city interpolation (nearest-covered-town cohort as fallback); (c) accept the listed-revenue fallback (fine — these are 1-3 deals each). Low priority — the fallback works.
 
 - **Use the `commercial_mixed_use` flag instead of the >$42k/door heuristic** *(filed 2026-09-21)*
   The valuation cohort filter (`_MAX_RESID_REV_PER_DOOR = 42_000`) and the Analyseur ⚠mixte warning both guess mixed-use from revenue/door. The LLM now emits a real `commercial_mixed_use` deal_flag read from the description — more accurate. Swap the heuristic for the flag (keep the heuristic as fallback for un-extracted listings). Would also let the screen underwrite mixed-use separately rather than trusting per-door metrics.
@@ -70,6 +70,11 @@ Measured 2026-09-21: extraction costs **~$0.00274/call** on Haiku 4.5, and **pro
 ---
 
 ## ✅ Done
+
+### 2026-10-12
+
+- **Rent-comp coverage for secondary markets** *(filed 2026-06-19, done 2026-10-12)*
+  The market-rent auto-fill was blind for non-Montréal deals — the passers live in Valleyfield/Sorel/Drummondville, which had 0-2 comps. Root causes were TWO normalization bugs, not just scarcity: (1) `normalize_city` only canonicalized ~60 hardcoded cities and returned everything else RAW, so a Centris slug (`sorel-tracy`) and a comp title (`Sorel-Tracy`) never converged — comps missed even where they existed. Fixed with St-/Ste-→Saint-/Sainte- expansion + a deterministic fallback (accent-strip + title-case + lowercased connectors). (2) **149 in-radius listings** normalized to an empty MTL/Laval **borough** cohort (Rosemont, Mercier-Hochelaga, Plateau, Chomedey…) instead of the parent city's 486 comps — added a borough→city map (commit `3eb8525`). Then a **targeted LogisQuébec crawl**: new `crawl_rent_comps(cities=…)` + `rents fetch --cities <slugs>` (filter sitemap by city slug, fetch all not a sample) + `--target-gaps` (auto-find in-radius cities with <5 comps; self-maintaining). Wired `--target-gaps` into `weekly.sh` so cohorts stay fresh. **Result: comps 882 → 1,062; every top-7 deal-city now ≥5 comps** (Drummondville 1→8, Valleyfield 2→12, Sorel 2→15, Saint-Hyacinthe 4→22, Granby 7→57, Saint-Jérôme 2→24). Commits `76599db`, `3eb8525`. Residual (tiny zero-inventory towns) filed in To-do.
 
 ### 2026-10-11
 
