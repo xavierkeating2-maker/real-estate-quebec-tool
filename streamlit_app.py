@@ -53,6 +53,13 @@ def db_mtime() -> str:
     return ts.strftime("%Y-%m-%d %H:%M")
 
 
+# Plafond de revenus/porte pour détecter les immeubles mixtes (commercial +
+# résidentiel) : > 42 000 $/porte/an (≈ 3 500 $/mois) est atypique pour du
+# résidentiel québécois et fausse le cap médian. Garde-fou quand le drapeau LLM
+# `commercial_mixed_use` n'est pas disponible (annonce non extraite).
+_MAX_RESID_REV_PER_DOOR = 42_000
+
+
 @st.cache_data(ttl=60)
 def load_listings() -> pd.DataFrame:
     conn = get_conn(str(DB_PATH))
@@ -87,6 +94,14 @@ def load_listings() -> pd.DataFrame:
         rev_per_door = (
             L.annual_gross_revenue / L.units
             if (L.annual_gross_revenue and L.units) else None
+        )
+        # Usage mixte (commercial + résidentiel) → ses métriques par porte sont
+        # faussées par le loyer commercial, donc exclu des cohortes résidentielles.
+        # Priorité au drapeau LLM (lu dans la description); sinon l'heuristique
+        # revenus/porte sert de garde-fou (annonces non extraites + outliers).
+        is_mixed_use = (
+            "commercial_mixed_use" in (L.deal_flags or [])
+            or (rev_per_door is not None and rev_per_door > _MAX_RESID_REV_PER_DOOR)
         )
         records.append({
             "source": source,
@@ -137,18 +152,13 @@ def load_listings() -> pd.DataFrame:
             "implied_cap": implied_cap,
             "unit_bucket": valuation.unit_bucket(L.units),
             "rev_per_door": rev_per_door,
+            "is_mixed_use": is_mixed_use,
         })
     df = pd.DataFrame(records)
     if df.empty:
         return df
     df = _attach_fundamental_value(df)
     return df
-
-
-# Plafond de revenus/porte pour exclure les immeubles mixtes (commercial +
-# résidentiel) du calcul de cohorte : > 42 000 $/porte/an (≈ 3 500 $/mois) est
-# atypique pour du résidentiel québécois et fausse le cap médian.
-_MAX_RESID_REV_PER_DOOR = 42_000
 
 
 def _attach_fundamental_value(df: pd.DataFrame) -> pd.DataFrame:
@@ -162,8 +172,7 @@ def _attach_fundamental_value(df: pd.DataFrame) -> pd.DataFrame:
     """
     clean = df[
         df["implied_cap"].notna()
-        & df["rev_per_door"].notna()
-        & (df["rev_per_door"] <= _MAX_RESID_REV_PER_DOOR)
+        & ~df["is_mixed_use"].fillna(False)
     ]
 
     def _median_caps(sub: pd.DataFrame) -> float | None:
@@ -218,13 +227,12 @@ def _attach_fundamental_value(df: pd.DataFrame) -> pd.DataFrame:
 
 def cohort_subset(df: pd.DataFrame, region, bucket, min_n: int = 8):
     """Sous-ensemble « propre » de la cohorte région×tranche pour les stats de
-    valorisation (même filtre que le benchmark : cap calculable + revenus/porte
-    résidentiels). Retombe sur région puis province si < min_n obs.
+    valorisation (même filtre que le benchmark : cap calculable + non-mixte).
+    Retombe sur région puis province si < min_n obs.
     """
     base = df[
         df["implied_cap"].notna()
-        & df["rev_per_door"].notna()
-        & (df["rev_per_door"] <= _MAX_RESID_REV_PER_DOOR)
+        & ~df["is_mixed_use"].fillna(False)
     ]
     if region and bucket:
         sub = base[(base["region"] == region) & (base["unit_bucket"] == bucket)]
@@ -755,6 +763,25 @@ with tab_analyse:
                 f"(base : {_rb}) — **cap/MRB/cashflow ci-dessous ne sont pas fiables** "
                 "et cette annonce est exclue des passers Lépine. À traiter comme "
                 "terrain/projet (sortie de valorisation différente)."
+            )
+        # Bandeau: usage mixte (commercial + résidentiel) — PAS exclu, mais ses
+        # métriques par porte incluent le loyer commercial donc sont gonflées.
+        # Affiché si le LLM le flag, OU si l'heuristique revenus/porte se déclenche
+        # ET qu'on n'a PAS d'extraction LLM (sinon on ne contredit pas le LLM qui
+        # a lu « résidentiel »). Le filtre de cohorte, lui, exclut toujours les
+        # outliers par revenus/porte (hygiène du cap médian).
+        elif "commercial_mixed_use" in _flags or (
+            listing_row.get("is_mixed_use") and _rb is None
+        ):
+            why = ("drapeau LLM « commercial_mixed_use »"
+                   if "commercial_mixed_use" in _flags
+                   else f"revenus/porte élevés (~{listing_row.get('rev_per_door') or 0:,.0f}$/an, non vérifié)")
+            st.warning(
+                f"🏬 **Usage mixte probable** ({why}). Les métriques par porte "
+                "(cap, CF/porte, prix/porte) incluent le loyer commercial et sont "
+                "donc **gonflées** — sous-écris le bail commercial séparément "
+                "(durée, taux, risque de vacance) et ne te fie pas aux chiffres "
+                "résidentiels par porte. Exclu des cohortes de valorisation."
             )
 
         # Panneau historique de prix (si >1 point observe)
