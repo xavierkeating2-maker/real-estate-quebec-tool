@@ -162,7 +162,7 @@ Verify cohort medians shifted:
 ```
 
 Where each feeds the analyzer:
-- **Registre foncier** → per-region appreciation default in `analyze-deal` + `value --top` macro scoring
+- **Registre foncier** → per-region appreciation default in `analyze-deal` / Analyseur + `value --top` macro scoring. The *projection* default is shrunk: `50% × 12-mo regional YoY + 50% × 3.5% long-run anchor` (`registre_foncier.LONG_RUN_APPRECIATION` / `PROJECTION_RECENT_WEIGHT`) so a hot 12-mo print isn't compounded over 10 years into the exit value. `macro regions` shows both (`Prix YoY`, `Appréc. proj.`).
 - **SCHL** → per-city vacancy + 3-year rent-growth CAGR defaults in `analyze-deal`
 - **LogisQuébec** → rent comps for cities Kijiji covers poorly (Saguenay, Rimouski, small-town Estrie)
 
@@ -225,7 +225,7 @@ Note: the radius was shortened from 175 km → 100 km (2026-08) so alerts stay w
 .venv/bin/qc-screener analyze-deal 22564119 --no-market              # use listing's reported revenue, skip cohort lookup
 
 # Override dynamic assumptions (each defaults to -1 = auto)
-.venv/bin/qc-screener analyze-deal 22564119 --appreciation 3.0       # override regional Registre foncier YoY
+.venv/bin/qc-screener analyze-deal 22564119 --appreciation 3.0       # override the (shrunk) regional appreciation default
 .venv/bin/qc-screener analyze-deal 22564119 --vacancy 4.0            # override SCHL vacancy
 .venv/bin/qc-screener analyze-deal 22564119 --rent-growth 3.0        # override SCHL rent CAGR
 .venv/bin/qc-screener analyze-deal 22564119 --expense-ratio 45       # override Lépine tiered ratio
@@ -339,12 +339,12 @@ Source modules: `qc_screener/{duproprio,proprio_direct,centris,kijiji,logisquebe
 | Tab                  | What it shows                                                   |
 |----------------------|-----------------------------------------------------------------|
 | 🏠 Aperçu            | Catalog totals (in-radius), top-5 by prix/éval and MRB          |
-| 🔍 Annonces          | Filterable table (source, units, price, distance), Lépine badge, Δ prix 30j, **cap implicite + écart vs marché** cols, **🚩 Situation** col (LLM deal-flags), "sous le marché de cohorte" filter |
+| 🔍 Annonces          | Filterable table (source, units, price, distance), Lépine badge, Δ prix 30j, **cap implicite + cap fondé + écart vs marché** cols, **🚩 Situation** col (LLM deal-flags), "sous le marché de cohorte" filter |
 | 🗺️ Carte             | OpenStreetMap with all geolocated listings, colorable by metric |
 | 💎 Aubaines          | Scatter prix/éval × MRB, Lépine sweet-spot shaded; same cap/écart cols |
-| 📊 Analyseur de deal | Pick a listing, slide offer/financing/unit-mix → live projection; mini price-history chart; **🏷️ Valorisation** section (fundamental cap band + prix cible @ TGA + DSCR "valeur bancable" + comparables + reconciliation); **🧾 Dépenses déclarées** panel (Centris itemized partial opex); **🚩 red banner** when the listing is a teardown/project/pro-forma (excluded, metrics unreliable) |
+| 📊 Analyseur de deal | Pick a listing, slide offer/financing/unit-mix → live projection; mini price-history chart; **🏷️ Valorisation** section (fundamental cap band + **cap fondé** cohort benchmark on underwriter opex + prix cible @ TGA + DSCR "valeur bancable" + comparables + reconciliation); **🧾 Dépenses déclarées** panel (Centris itemized partial opex); **🚩 red banner** when the listing is a teardown/project/pro-forma (excluded, metrics unreliable) |
 | 🏘️ Loyers            | Cohort medians + box-plots                                      |
-| 📡 Signal régional   | Registre foncier: ratio distress + YoY transfers per region     |
+| 📡 Signal régional   | Registre foncier: ratio distress + YoY transfers per region + price YoY / projection appreciation |
 | 📖 Méthode           | Lépine vocabulary explainer, incl. the two valuation methods    |
 
 Data refreshes when the SQLite file changes. Reload the browser tab after a crawl.

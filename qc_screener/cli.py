@@ -486,7 +486,7 @@ def analyze_deal(
     vtb_rate: float = typer.Option(7.0, help="Taux balance de vente %"),
     appreciation: float = typer.Option(
         -1.0,
-        help="Appreciation annuelle %. -1 = auto (regional Registre foncier), sinon override.",
+        help="Appreciation annuelle %. -1 = auto (Registre foncier regional retreci vers le long terme), sinon override.",
     ),
     vacancy: float = typer.Option(
         -1.0,
@@ -557,22 +557,15 @@ def analyze_deal(
     if tax_total > 0:
         known_taxes = tax_total
 
-    # Appreciation regionale (Registre foncier) — override si l'utilisateur en fournit une.
+    # Appreciation de projection (Registre foncier retreci vers le long terme) — override CLI si fourni.
     canonical_region = regions_mod.normalize_region(listing.region, listing.city)
-    appreciation_source = "defaut 2.5%"
     if appreciation >= 0:
         appreciation_frac = appreciation / 100
         appreciation_source = f"override CLI ({appreciation:.1f}%)"
     else:
-        try:
-            regional = registre_foncier.region_appreciation_estimate(canonical_region)
-        except Exception:
-            regional = None
-        if regional is not None:
-            appreciation_frac = regional
-            appreciation_source = f"Registre foncier {canonical_region} 12mo ({regional*100:.1f}%)"
-        else:
-            appreciation_frac = 0.025
+        appreciation_frac, appreciation_source = (
+            registre_foncier.projection_appreciation_estimate(canonical_region)
+        )
 
     # Vacance SCHL par ville — override si l'utilisateur en fournit une.
     vacancy_source = "defaut 5.0%"
@@ -798,7 +791,8 @@ def macro_regions(
         raise typer.Exit(1)
     fenetre = f"{stats[0]['fenetre_debut'] or '?'}  -->  {stats[0]['fenetre_fin'] or '?'}"
     table = Table(title=f"Signal macro region ({months} mois: {fenetre})")
-    for col in ("Région", "Transferts", "YoY %", "Difficulté %", "% <250K", "% 250-500K", "% >500K"):
+    for col in ("Région", "Transferts", "YoY %", "Difficulté %", "% <250K", "% 250-500K", "% >500K",
+                "Prix YoY", "Appréc. proj."):
         table.add_column(col)
     stats_sorted = sorted(stats, key=lambda r: r["ratio_distress"] or 0, reverse=True)
     for r in stats_sorted:
@@ -810,6 +804,8 @@ def macro_regions(
             f"{r['share_band1']*100:.0f}%" if r["share_band1"] is not None else "—",
             f"{r['share_band2']*100:.0f}%" if r["share_band2"] is not None else "—",
             f"{r['share_band3']*100:.0f}%" if r["share_band3"] is not None else "—",
+            f"{r['price_yoy_pct']:+.1f}%" if r["price_yoy_pct"] is not None else "—",
+            f"{r['projection_appreciation_pct']:+.1f}%" if r["projection_appreciation_pct"] is not None else "—",
         )
     console.print(table)
 

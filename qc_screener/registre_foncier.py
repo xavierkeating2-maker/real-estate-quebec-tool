@@ -42,6 +42,19 @@ PRICE_BANDS = {
 # l'appreciation, avec une marge d'erreur d'au moins ±1 point de pourcentage.
 BAND_MIDPOINTS = {"1": 175_000.0, "2": 375_000.0, "3": 700_000.0}
 
+# Appreciation de PROJECTION (5-10 ans, valeur de sortie / IRR). Composer un YoY
+# 12 mois sur 10 ans extrapole un cycle (ex. Mauricie +8.8 % → ×2.3 en 10 ans).
+# On retrecit donc le signal regional vers un ancrage long terme :
+#     projection = POIDS × YoY_12mo + (1 − POIDS) × ANCRAGE
+# Ancrage ≈ cible d'inflation BdC 2 % + ~1.5 % reel long terme. Sert aussi de
+# defaut quand la region n'a pas de signal.
+# Source du signal 12 mo validee 2026-10-12 contre le Teranet-BN (revente,
+# repeat-sales) : ecart de ~1-3 pp (Montreal 1.7 vs 4.1, Quebec 8.1 vs 9.0,
+# Estrie 5.8 vs Sherbrooke 5.2). Le NHPI StatCan 18-10-0205 a ete ecarte :
+# prix de constructeurs de maisons NEUVES, diverge de la revente (Quebec 1.8 %).
+LONG_RUN_APPRECIATION = 0.035
+PROJECTION_RECENT_WEIGHT = 0.5
+
 # Régions administratives du Québec.
 REGIONS: dict[str, str] = {
     "01": "Bas-Saint-Laurent",
@@ -205,6 +218,10 @@ def region_stats(months: int = 12) -> list[dict]:
             "price_proxy_recent": price_recent,
             "price_proxy_prior": price_prior,
             "price_yoy_pct": price_yoy,
+            "projection_appreciation_pct": (
+                _blend_projection(price_yoy / 100) * 100
+                if price_yoy is not None else None
+            ),
             "fenetre_debut": recent[0] if recent else None,
             "fenetre_fin": recent[-1] if recent else None,
         })
@@ -220,3 +237,29 @@ def region_appreciation_estimate(region_name: str | None, months: int = 12) -> f
         if r["region"] == region_name and r["price_yoy_pct"] is not None:
             return r["price_yoy_pct"] / 100.0
     return None
+
+
+def _blend_projection(recent: float) -> float:
+    return (
+        PROJECTION_RECENT_WEIGHT * recent
+        + (1 - PROJECTION_RECENT_WEIGHT) * LONG_RUN_APPRECIATION
+    )
+
+
+def projection_appreciation_estimate(
+    region_name: str | None, months: int = 12
+) -> tuple[float, str]:
+    """(fraction, label) — appreciation annuelle a utiliser pour une projection
+    multi-annees : YoY regional retreci vers LONG_RUN_APPRECIATION. Sans signal
+    regional, retourne l'ancrage seul."""
+    try:
+        recent = region_appreciation_estimate(region_name, months=months)
+    except Exception:
+        recent = None
+    w = PROJECTION_RECENT_WEIGHT
+    if recent is None:
+        return LONG_RUN_APPRECIATION, f"ancrage long terme QC {LONG_RUN_APPRECIATION*100:.1f}%"
+    return _blend_projection(recent), (
+        f"Registre foncier {region_name} {months}mo {recent*100:+.1f}% "
+        f"× {w:.0%} + long terme {LONG_RUN_APPRECIATION*100:.1f}% × {1-w:.0%}"
+    )

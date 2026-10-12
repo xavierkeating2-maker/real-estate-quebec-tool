@@ -214,3 +214,93 @@ def percentile_rank(value: float, population: list[float]) -> float | None:
         return None
     below = sum(1 for v in vals if v < value)
     return 100.0 * below / len(vals)
+
+
+# ─────────────────────  Cap « fondé » (dépenses déclarées)  ─────────────────────
+#
+# Repère *absolu* côté dépenses, distinct du cap implicite standardisé ci-dessus
+# (qui n'est qu'une transformée monotone du MRB → signal relatif). Calculé
+# UNIQUEMENT pour les annonces qui déclarent des dépenses ventilées (Centris)
+# ET des taxes réelles. Opex souscripteur =
+#     taxes réelles
+#   + lignes déclarées par le vendeur (assurances, énergie, déneigement…)
+#   + assurance imputée si aucune ligne d'assurance n'est déclarée
+#   + gestion modélisée (% des revenus effectifs)  — sauf si déclarée
+#   + entretien modélisé ($/porte)                 — sauf si déclaré
+#   + réserve de remplacement ($/porte)            — jamais déclarée
+#
+# NE remplace PAS `estimate_noi` : le screen, les notifications et l'Analyseur
+# gardent le NOI standardisé. Ce cap sert de benchmark de cohorte, toujours sur
+# prix *demandés* (pas un cap transactionnel).
+GROUNDED_VACANCY = 0.05             # même vacance forfaitaire que le cap implicite
+GROUNDED_MGMT_PCT = 0.05            # gestion, % des revenus effectifs
+GROUNDED_MAINT_PER_DOOR = 600.0     # entretien/réparations courants, $/porte/an
+GROUNDED_RESERVE_PER_DOOR = 300.0   # réserve de remplacement (capex), $/porte/an
+# Médiane des lignes « Assurances » déclarées / porte (619 annonces actives,
+# p25 615 $ / p75 1 190 $, mesuré 2026-10-12).
+GROUNDED_INSURANCE_PER_DOOR = 850.0
+
+_MGMT_KEYS = ("gestion", "administration")
+_MAINT_KEYS = ("entretien", "reparation", "réparation")
+_INSURANCE_KEYS = ("assurance",)
+
+
+def _has_line(declared: dict[str, float], keys: tuple[str, ...]) -> bool:
+    return any(any(k in label.lower() for k in keys) for label in declared)
+
+
+def grounded_expenses(
+    gross_revenue: float,
+    units: int,
+    known_taxes: float,
+    declared: dict[str, float],
+) -> tuple[float, dict[str, float]]:
+    """Opex souscripteur annuel + ventilation {poste: montant}.
+
+    Les lignes déclarées « Gestion/Administration » ou « Entretien » remplacent
+    l'allocation modélisée correspondante (pas de double comptage).
+    """
+    effective = gross_revenue * (1 - GROUNDED_VACANCY)
+    parts: dict[str, float] = {
+        "Taxes": known_taxes,
+        "Déclarées (vendeur)": sum(v for v in declared.values() if v and v > 0),
+    }
+    if not _has_line(declared, _INSURANCE_KEYS):
+        parts["Assurance (imputée)"] = GROUNDED_INSURANCE_PER_DOOR * units
+    if not _has_line(declared, _MGMT_KEYS):
+        parts["Gestion (modélisée)"] = GROUNDED_MGMT_PCT * effective
+    if not _has_line(declared, _MAINT_KEYS):
+        parts["Entretien (modélisé)"] = GROUNDED_MAINT_PER_DOOR * units
+    parts["Réserve (modélisée)"] = GROUNDED_RESERVE_PER_DOOR * units
+    return sum(parts.values()), parts
+
+
+def grounded_noi(
+    gross_revenue: float | None,
+    units: int | None,
+    known_taxes: float | None,
+    declared: dict[str, float] | None,
+) -> float | None:
+    """NOI souscripteur fondé sur les dépenses déclarées. None si l'annonce ne
+    déclare pas à la fois des dépenses ventilées et des taxes réelles."""
+    if not (gross_revenue and gross_revenue > 0 and units and units >= 2
+            and known_taxes and known_taxes > 0 and declared):
+        return None
+    opex, _ = grounded_expenses(gross_revenue, units, known_taxes, declared)
+    return gross_revenue * (1 - GROUNDED_VACANCY) - opex
+
+
+def grounded_cap_rate(
+    price: float | None,
+    gross_revenue: float | None,
+    units: int | None,
+    known_taxes: float | None,
+    declared: dict[str, float] | None,
+) -> float | None:
+    """Cap fondé = NOI souscripteur / prix demandé (brut, non borné)."""
+    if not price or price <= 0:
+        return None
+    noi = grounded_noi(gross_revenue, units, known_taxes, declared)
+    if noi is None or noi <= 0:
+        return None
+    return noi / price

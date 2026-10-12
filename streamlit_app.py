@@ -91,6 +91,15 @@ def load_listings() -> pd.DataFrame:
         implied_cap = valuation.implied_cap_rate(
             L.asking_price, L.annual_gross_revenue, 0.05, std_exp_ratio, std_taxes
         )
+        # Cap « fondé » : opex souscripteur à partir des dépenses déclarées +
+        # taxes réelles (None si l'annonce n'en déclare pas). Benchmark seulement.
+        grounded_noi = valuation.grounded_noi(
+            L.annual_gross_revenue, L.units, std_taxes, L.declared_expenses
+        )
+        grounded_cap = valuation.grounded_cap_rate(
+            L.asking_price, L.annual_gross_revenue, L.units, std_taxes,
+            L.declared_expenses,
+        )
         rev_per_door = (
             L.annual_gross_revenue / L.units
             if (L.annual_gross_revenue and L.units) else None
@@ -150,6 +159,8 @@ def load_listings() -> pd.DataFrame:
             "last_seen_at": last_seen_at,
             "std_noi": std_noi,
             "implied_cap": implied_cap,
+            "grounded_noi": grounded_noi,
+            "grounded_cap": grounded_cap,
             "unit_bucket": valuation.unit_bucket(L.units),
             "rev_per_door": rev_per_door,
             "is_mixed_use": is_mixed_use,
@@ -225,13 +236,15 @@ def _attach_fundamental_value(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def cohort_subset(df: pd.DataFrame, region, bucket, min_n: int = 8):
+def cohort_subset(df: pd.DataFrame, region, bucket, min_n: int = 8,
+                  cap_col: str = "implied_cap"):
     """Sous-ensemble « propre » de la cohorte région×tranche pour les stats de
     valorisation (même filtre que le benchmark : cap calculable + non-mixte).
-    Retombe sur région puis province si < min_n obs.
+    Retombe sur région puis province si < min_n obs. `cap_col` choisit le cap
+    requis (« implied_cap » standardisé ou « grounded_cap » fondé).
     """
     base = df[
-        df["implied_cap"].notna()
+        df[cap_col].notna()
         & ~df["is_mixed_use"].fillna(False)
     ]
     if region and bucket:
@@ -503,7 +516,7 @@ with tab_annonces:
     cols = [
         "source", "source_id", "city", "distance_km", "units", "year_built",
         "asking_price", "drop_pct", "municipal_evaluation", "price_to_eval",
-        "annual_gross_revenue", "mrb", "implied_cap", "val_vs_price",
+        "annual_gross_revenue", "mrb", "implied_cap", "grounded_cap", "val_vs_price",
         "cf_per_door_month",
         "taxes_total", "land_share", "date_posted", "status_badge", "situation", "url",
     ]
@@ -526,6 +539,12 @@ with tab_annonces:
                 "Cap impl.", format="percent",
                 help="Cap implicite au prix demandé (NOI standardisé / prix). "
                      "Plus haut = moins cher pour ses revenus.",
+            ),
+            "grounded_cap": st.column_config.NumberColumn(
+                "Cap fondé", format="percent",
+                help="Cap au prix demandé sur un opex souscripteur : taxes réelles + "
+                     "dépenses déclarées + gestion/entretien/réserve modélisés. "
+                     "Vide = l'annonce ne déclare pas de dépenses ventilées + taxes.",
             ),
             "val_vs_price": st.column_config.NumberColumn(
                 "Écart vs marché", format="percent",
@@ -707,7 +726,7 @@ with tab_aubaines:
     st.subheader(f"Top {n_show}")
     st.dataframe(
         view[["source_id", "city", "units", "asking_price", "municipal_evaluation",
-              "price_to_eval", "mrb", "implied_cap", "val_vs_price",
+              "price_to_eval", "mrb", "implied_cap", "grounded_cap", "val_vs_price",
               "cf_per_door_month", "url"]],
         column_config={
             "url": st.column_config.LinkColumn("URL"),
@@ -718,6 +737,12 @@ with tab_aubaines:
             "implied_cap": st.column_config.NumberColumn(
                 "Cap impl.", format="percent",
                 help="Cap implicite au prix demandé (NOI standardisé / prix).",
+            ),
+            "grounded_cap": st.column_config.NumberColumn(
+                "Cap fondé", format="percent",
+                help="Cap au prix demandé sur un opex souscripteur : taxes réelles + "
+                     "dépenses déclarées + gestion/entretien/réserve modélisés. "
+                     "Vide = l'annonce ne déclare pas de dépenses ventilées + taxes.",
             ),
             "val_vs_price": st.column_config.NumberColumn(
                 "Écart vs marché", format="percent",
@@ -992,14 +1017,10 @@ with tab_analyse:
         canon_region = regions_mod.normalize_region(listing_region, listing_city)
 
         # Défauts dynamiques
-        try:
-            appr_lookup = registre_foncier.region_appreciation_estimate(canon_region)
-        except Exception:
-            appr_lookup = None
-        appr_default = appr_lookup if appr_lookup is not None else 0.025
-        appr_source = (
-            f"Registre foncier {canon_region} 12mo"
-            if appr_lookup is not None else "défaut Lépine"
+        # Appréciation de projection : YoY régional rétréci vers le long terme
+        # (composer un YoY 12 mois sur 10 ans gonflerait la valeur de sortie).
+        appr_default, appr_source = registre_foncier.projection_appreciation_estimate(
+            canon_region
         )
 
         try:
@@ -1213,6 +1234,63 @@ with tab_analyse:
                 )
             else:
                 st.info("Cohorte insuffisante pour un cap de marché. Utilise le TGA cible.")
+
+            # Repère fondé : même cohorte, mais cap calculé sur un opex
+            # souscripteur (taxes réelles + dépenses déclarées + gestion /
+            # entretien / réserve modélisés) — n'est plus une transformée du MRB.
+            g_sub, g_tier = cohort_subset(
+                load_listings(), listing_row.get("region"),
+                listing_row.get("unit_bucket"), cap_col="grounded_cap",
+            )
+            g_pop = [
+                c for c in g_sub["grounded_cap"].tolist()
+                if c is not None and valuation.CAP_MIN <= c <= valuation.CAP_MAX
+            ]
+            gstats = valuation.cap_stats(g_pop)
+            if gstats:
+                g_label = (
+                    f"{listing_row.get('region')} · {listing_row.get('unit_bucket')} lgt"
+                    if g_tier == "cohorte"
+                    else (f"{listing_row.get('region')} (toutes tailles)"
+                          if g_tier == "région" else "Québec (toutes)")
+                )
+                gc1, gc2, gc3 = st.columns(3)
+                gc1.metric(
+                    f"Cap fondé médian {fmt_pct(gstats.median)}",
+                    f"{fmt_pct(gstats.p75)} – {fmt_pct(gstats.p25)}",
+                    help=f"Fourchette p75→p25. Cohorte : {g_label} (n={gstats.n}), "
+                         "annonces avec dépenses déclarées + taxes réelles seulement.",
+                )
+                subj_gnoi = listing_row.get("grounded_noi")
+                subj_gcap = listing_row.get("grounded_cap")
+                if pd.notna(subj_gnoi) and subj_gnoi and subj_gnoi > 0:
+                    gc2.metric(
+                        "Valeur @ cap fondé médian",
+                        fmt_money(valuation.direct_cap_value(subj_gnoi, gstats.median)),
+                        help=f"NOI souscripteur de l'annonce ({fmt_money(subj_gnoi)}/an, "
+                             "prix demandé, revenus annoncés) ÷ cap fondé médian.",
+                    )
+                if pd.notna(subj_gcap) and subj_gcap:
+                    gprank = valuation.percentile_rank(subj_gcap, g_pop)
+                    gc3.metric(
+                        f"Cap fondé au prix demandé {fmt_pct(subj_gcap)}",
+                        f"{gprank:.0f}ᵉ pct" if gprank is not None else "—",
+                    )
+                else:
+                    gc2.caption(
+                        "L'annonce ne déclare pas de dépenses ventilées + taxes — "
+                        "pas de NOI souscripteur, repère de cohorte seulement."
+                    )
+                st.caption(
+                    "🧾 **Cap fondé** : opex = taxes réelles + dépenses déclarées + "
+                    f"assurance imputée si absente ({valuation.GROUNDED_INSURANCE_PER_DOOR:,.0f} $/porte) "
+                    f"+ gestion {valuation.GROUNDED_MGMT_PCT*100:.0f} % des revenus effectifs "
+                    f"+ entretien {valuation.GROUNDED_MAINT_PER_DOOR:,.0f} $/porte "
+                    f"+ réserve {valuation.GROUNDED_RESERVE_PER_DOOR:,.0f} $/porte "
+                    "(gestion/entretien déclarés remplacent le modèle). Dépenses ancrées "
+                    "dans les données, mais toujours sur prix **demandés** — pas un cap "
+                    "transactionnel."
+                )
 
             tc1, tc2 = st.columns([1, 2])
             target_cap = tc1.number_input(
@@ -1446,6 +1524,7 @@ with tab_macro:
             rdf_sorted[[
                 "region", "transferts_recents", "transferts_yoy_pct",
                 "ratio_distress", "share_band1", "share_band2", "share_band3",
+                "price_yoy_pct", "projection_appreciation_pct",
                 "hypotheques_recents", "difficulte_recents",
             ]],
             column_config={
@@ -1456,6 +1535,18 @@ with tab_macro:
                 "share_band1": st.column_config.NumberColumn("% < 250K", format="percent"),
                 "share_band2": st.column_config.NumberColumn("% 250-500K", format="percent"),
                 "share_band3": st.column_config.NumberColumn("% > 500K", format="percent"),
+                "price_yoy_pct": st.column_config.NumberColumn(
+                    "Prix YoY", format="%+.1f%%",
+                    help="Proxy d'appréciation 12 mois (dérive des parts de plages de "
+                         "prix, ±1 pp). Suit le Teranet-BN revente à ~1-3 pp près.",
+                ),
+                "projection_appreciation_pct": st.column_config.NumberColumn(
+                    "Appréc. proj.", format="%+.1f%%",
+                    help=f"Défaut de l'Analyseur pour la projection 5-10 ans : "
+                         f"{registre_foncier.PROJECTION_RECENT_WEIGHT:.0%} × Prix YoY + "
+                         f"{1 - registre_foncier.PROJECTION_RECENT_WEIGHT:.0%} × long terme "
+                         f"{registre_foncier.LONG_RUN_APPRECIATION*100:.1f} %.",
+                ),
                 "hypotheques_recents": st.column_config.NumberColumn("Hypothèques", format="%d"),
                 "difficulte_recents": st.column_config.NumberColumn("Difficulté", format="%d"),
             },
