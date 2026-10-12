@@ -5,7 +5,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import centris, duproprio, kijiji, llm_extract, logisquebec, market, notify as notify_mod, proprio_direct, registre_foncier, regions as regions_mod, schl, storage, twins
+from . import centris, duproprio, kijiji, llm_extract, logisquebec, market, notify as notify_mod, proprio_direct, registre_foncier, regions as regions_mod, schl, storage, twins, valuation
 from .analyzer import DealInputs, analyze, estimate_expense_ratio
 from .config import LepineCriteria, LocationFilter, NotifyConfig
 from .geo import haversine_km
@@ -707,6 +707,29 @@ def analyze_deal(
         console.print(Panel("\n".join(lines), title="Loyers de marche", border_style="magenta"))
     elif stabilized_revenue == 0 and not no_market:
         console.print("[yellow]Pas de cohorte de loyer pour cette ville+mix.[/yellow]")
+
+    # Pont NOI vendeur -> souscripteur (annonce telle quelle : prix demande,
+    # revenus annonces) — le coussin a negocier quand le vendeur defend son cap.
+    bridge = valuation.noi_bridge(
+        listing.annual_gross_revenue, listing.units, known_taxes,
+        listing.declared_expenses,
+    )
+    if bridge and listing.asking_price:
+        ask = listing.asking_price
+        lines = [
+            f"NOI vendeur:             {bridge.broker_noi:>12,.0f} $   "
+            f"[dim](cap {bridge.broker_noi / ask:.2%}, sans vacance/gestion/reserve)[/dim]"
+        ]
+        lines += [f"  - {k:<22}{v:>12,.0f} $" for k, v in bridge.steps]
+        lines += [
+            f"[bold]NOI souscripteur:        {bridge.underwriter_noi:>12,.0f} $[/bold]   "
+            f"[dim](cap {bridge.underwriter_noi / ask:.2%}, {-bridge.haircut:+.0%})[/dim]",
+            "",
+            f"Prix justifie au cap vendeur: {bridge.price_at_broker_cap(ask):>12,.0f} $   "
+            f"[dim]({bridge.price_at_broker_cap(ask) - ask:+,.0f} $ vs demande)[/dim]",
+        ]
+        console.print(Panel("\n".join(lines), title="NOI vendeur vs souscripteur",
+                            border_style="blue"))
 
     # Panneau capital
     cmhc_line = (

@@ -304,3 +304,66 @@ def grounded_cap_rate(
     if noi is None or noi <= 0:
         return None
     return noi / price
+
+
+# ── NOI vendeur vs NOI souscripteur ────────────────────────────────────────
+# Le NOI que le vendeur « présente » = revenus bruts − taxes − ses dépenses
+# déclarées : pas de vacance, pas de gestion, pas de réserve. Lépine souscrit
+# *avec* ces postes. L'écart entre les deux est le coussin à négocier : au cap
+# que le vendeur s'attribue lui-même, le NOI réel ne justifie que
+# prix × (NOI souscripteur / NOI vendeur).
+#
+# Identité : NOI souscripteur = NOI vendeur − vacance − postes modélisés
+# (assurance imputée, gestion, entretien, réserve). `noi_bridge` expose ce pont.
+_SELLER_PARTS = ("Taxes", "Déclarées (vendeur)")
+
+
+def broker_noi(
+    gross_revenue: float | None,
+    units: int | None,
+    known_taxes: float | None,
+    declared: dict[str, float] | None,
+) -> float | None:
+    """NOI tel que présenté par le vendeur. Mêmes conditions que `grounded_noi`
+    (sinon les deux ne sont pas comparables)."""
+    if grounded_noi(gross_revenue, units, known_taxes, declared) is None:
+        return None
+    declared_total = sum(v for v in declared.values() if v and v > 0)
+    return gross_revenue - known_taxes - declared_total
+
+
+@dataclass
+class NoiBridge:
+    broker_noi: float
+    underwriter_noi: float
+    steps: list[tuple[str, float]]  # postes retranchés du NOI vendeur (montants > 0)
+
+    @property
+    def haircut(self) -> float:
+        """Part du NOI vendeur qui disparaît à la souscription (0.22 = −22 %)."""
+        return 1 - self.underwriter_noi / self.broker_noi
+
+    def price_at_broker_cap(self, price: float) -> float:
+        """Prix que le NOI souscripteur justifie au cap que s'attribue le vendeur."""
+        return price * self.underwriter_noi / self.broker_noi
+
+
+def noi_bridge(
+    gross_revenue: float | None,
+    units: int | None,
+    known_taxes: float | None,
+    declared: dict[str, float] | None,
+) -> NoiBridge | None:
+    """Pont NOI vendeur → NOI souscripteur. None si non calculable ou si le NOI
+    vendeur n'est pas positif."""
+    b = broker_noi(gross_revenue, units, known_taxes, declared)
+    if b is None or b <= 0:
+        return None
+    _, parts = grounded_expenses(gross_revenue, units, known_taxes, declared)
+    steps = [(f"Vacance ({GROUNDED_VACANCY:.0%})", gross_revenue * GROUNDED_VACANCY)]
+    steps += [(k, v) for k, v in parts.items() if k not in _SELLER_PARTS]
+    return NoiBridge(
+        broker_noi=b,
+        underwriter_noi=b - sum(v for _, v in steps),
+        steps=steps,
+    )

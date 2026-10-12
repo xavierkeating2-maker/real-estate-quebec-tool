@@ -100,6 +100,11 @@ def load_listings() -> pd.DataFrame:
             L.asking_price, L.annual_gross_revenue, L.units, std_taxes,
             L.declared_expenses,
         )
+        # NOI « vendeur » (revenus − taxes − dépenses déclarées) : sert au pont
+        # vendeur → souscripteur et au coussin typique de la cohorte.
+        bridge = valuation.noi_bridge(
+            L.annual_gross_revenue, L.units, std_taxes, L.declared_expenses
+        )
         rev_per_door = (
             L.annual_gross_revenue / L.units
             if (L.annual_gross_revenue and L.units) else None
@@ -161,6 +166,7 @@ def load_listings() -> pd.DataFrame:
             "implied_cap": implied_cap,
             "grounded_noi": grounded_noi,
             "grounded_cap": grounded_cap,
+            "noi_haircut": bridge.haircut if bridge else None,
             "unit_bucket": valuation.unit_bucket(L.units),
             "rev_per_door": rev_per_door,
             "is_mixed_use": is_mixed_use,
@@ -1307,6 +1313,60 @@ with tab_analyse:
                     "dans les données, mais toujours sur prix **demandés** — pas un cap "
                     "transactionnel."
                 )
+
+            # Pont NOI vendeur → NOI souscripteur : ce que le vendeur présente
+            # (revenus − taxes − ses dépenses) vs ce que Lépine souscrit (avec
+            # vacance, gestion, entretien, réserve). L'écart = coussin à négocier.
+            decl_b = listing_row.get("declared_expenses")
+            bridge = valuation.noi_bridge(
+                listing_row.get("annual_gross_revenue"), listing_row.get("units"),
+                listing_row.get("taxes_total"),
+                decl_b if isinstance(decl_b, dict) else None,
+            )
+            ask_b = listing_row.get("asking_price")
+            if bridge and ask_b:
+                st.markdown("**NOI vendeur vs NOI souscripteur — le coussin à négocier**")
+                bc1, bc2, bc3 = st.columns(3)
+                bc1.metric(
+                    f"NOI vendeur · cap {fmt_pct(bridge.broker_noi / ask_b)}",
+                    fmt_money(bridge.broker_noi),
+                    help="Revenus bruts − taxes − dépenses déclarées. Ce que la "
+                         "fiche laisse calculer : sans vacance, gestion ni réserve.",
+                )
+                bc2.metric(
+                    f"NOI souscripteur · cap {fmt_pct(bridge.underwriter_noi / ask_b)}",
+                    fmt_money(bridge.underwriter_noi),
+                    delta=f"{-bridge.haircut * 100:+.0f}% vs vendeur",
+                    delta_color="inverse",
+                    help="Même NOI que le cap fondé ci-dessus.",
+                )
+                p_fair = bridge.price_at_broker_cap(ask_b)
+                bc3.metric(
+                    "Prix justifié au cap du vendeur",
+                    fmt_money(p_fair),
+                    delta=f"{p_fair - ask_b:+,.0f} $ vs prix demandé",
+                    help="NOI souscripteur ÷ cap que le prix demandé implique sur le "
+                         "NOI vendeur. Si le vendeur défend « c'est un X % cap », "
+                         "c'est le prix que ce X % vaut une fois souscrit.",
+                )
+                bridge_rows = [{"Poste": "NOI vendeur", "Montant/an": bridge.broker_noi}]
+                bridge_rows += [{"Poste": f"− {k}", "Montant/an": -v} for k, v in bridge.steps]
+                bridge_rows.append({"Poste": "= NOI souscripteur",
+                                    "Montant/an": bridge.underwriter_noi})
+                st.dataframe(
+                    pd.DataFrame(bridge_rows),
+                    column_config={"Montant/an": st.column_config.NumberColumn(format="%.0f $")},
+                    hide_index=True, use_container_width=True,
+                )
+                cohort_h = g_sub["noi_haircut"].dropna() if "noi_haircut" in g_sub else pd.Series()
+                if len(cohort_h) >= 8:
+                    st.caption(
+                        f"Coussin typique de la cohorte : **−{cohort_h.median() * 100:.0f} %** "
+                        f"du NOI vendeur (p25 −{cohort_h.quantile(0.25) * 100:.0f} % / "
+                        f"p75 −{cohort_h.quantile(0.75) * 100:.0f} %, n={len(cohort_h)}). "
+                        "Un écart plus faible que la cohorte = fiche plus honnête "
+                        "(gestion/entretien déjà déclarés)."
+                    )
 
             tc1, tc2 = st.columns([1, 2])
             target_cap = tc1.number_input(
