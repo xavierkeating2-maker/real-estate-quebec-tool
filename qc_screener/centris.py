@@ -119,6 +119,23 @@ def _send_with_retry(send, *, what: str):
     raise last
 
 
+# Une fiche dont le prix diffère de la vignette live n'est rechargée que si
+# son cache a plus de ~20 h : si l'écart persiste après rechargement (format
+# de prix différent), on ne la recharge pas en boucle chaque nuit.
+STALE_REFETCH_MIN_AGE_H = 20.0
+# Plafond de rechargements par crawl : le prix vient de la vignette quoi qu'il
+# arrive; le rechargement (description/taxes) n'est qu'un bonus. Évite que le
+# rattrapage initial (~15 % des fiches périmées) n'épuise le budget de temps.
+STALE_REFETCH_MAX_PER_RUN = 250
+
+
+def _cache_age_h(path: Path) -> float:
+    try:
+        return (time.time() - path.stat().st_mtime) / 3600
+    except OSError:
+        return float("inf")
+
+
 def _cache_path(url: str) -> Path:
     h = hashlib.sha1(url.encode()).hexdigest()[:16]
     return CACHE_DIR / f"{h}.html"
@@ -184,6 +201,18 @@ def _extract_listing_urls(fragment: str) -> list[str]:
     """Extrait les URLs de detail depuis le fragment HTML de la page de resultats."""
     pattern = r'href="(/fr/[a-z0-9~\-]+~a-vendre~[a-z0-9~\-]+/\d{6,})"'
     return list(dict.fromkeys(re.findall(pattern, fragment)))
+
+
+def _extract_card_prices(fragment: str) -> dict[str, float]:
+    """{chemin détail: prix} depuis les vignettes de résultats (live). Chaque
+    vignette porte <meta itemprop="price" content="209900"> avant ses liens."""
+    prices: dict[str, float] = {}
+    for card in fragment.split("property-thumbnail-item")[1:]:
+        href = re.search(r'href="(/fr/[a-z0-9~\-]+~a-vendre~[a-z0-9~\-]+/\d{6,})"', card)
+        price = re.search(r'itemprop="price"\s+content="(\d+(?:\.\d+)?)"', card)
+        if href and price and float(price.group(1)) > 0:
+            prices.setdefault(href.group(1), float(price.group(1)))
+    return prices
 
 
 def _parse_money(s: str | None) -> float | None:
@@ -456,6 +485,7 @@ def crawl_listings(
     def _over_budget() -> bool:
         return bool(time_budget_s) and (time.monotonic() - start) > time_budget_s
 
+    refetched = 0
     with _client() as c:
         sort_seed, total = _prime_session(c)
         for page in range(1, max_pages + 1):
@@ -470,6 +500,7 @@ def crawl_listings(
             urls = _extract_listing_urls(fragment)
             if not urls:
                 break
+            card_prices = _extract_card_prices(fragment)
             for path in urls:
                 if _over_budget():
                     mins = time_budget_s / 60
@@ -483,7 +514,19 @@ def crawl_listings(
                     print(f"[centris] echec detail {full}: {e}")
                     continue
                 try:
-                    yield parse_detail(path, html_text)
+                    listing = parse_detail(path, html_text)
+                    card_price = card_prices.get(path)
+                    if card_price and listing.asking_price != card_price:
+                        if (_cache_age_h(_cache_path(full)) > STALE_REFETCH_MIN_AGE_H
+                                and refetched < STALE_REFETCH_MAX_PER_RUN):
+                            refetched += 1
+                            # Vignette (live) ≠ fiche en cache ⇒ fiche périmée.
+                            print(f"[centris] prix {listing.asking_price} -> {card_price}, "
+                                  f"fiche rechargee: {full}")
+                            listing = parse_detail(path, _fetch_html(c, full, use_cache=False))
+                        if listing.asking_price != card_price:
+                            listing = listing.model_copy(update={"asking_price": card_price})
+                    yield listing
                 except Exception as e:
                     print(f"[centris] parse echec {full}: {e}")
 

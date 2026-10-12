@@ -34,6 +34,23 @@ def _client() -> httpx.Client:
     )
 
 
+# Une fiche dont le prix diffère de la vignette live n'est rechargée que si
+# son cache a plus de ~20 h : si l'écart persiste après rechargement (format
+# de prix différent), on ne la recharge pas en boucle chaque nuit.
+STALE_REFETCH_MIN_AGE_H = 20.0
+# Plafond de rechargements par crawl : le prix vient de la vignette quoi qu'il
+# arrive; le rechargement (description/taxes) n'est qu'un bonus. Évite que le
+# rattrapage initial (~15 % des fiches périmées) n'épuise le budget de temps.
+STALE_REFETCH_MAX_PER_RUN = 250
+
+
+def _cache_age_h(path: Path) -> float:
+    try:
+        return (time.time() - path.stat().st_mtime) / 3600
+    except OSError:
+        return float("inf")
+
+
 def _cache_path(url: str) -> Path:
     h = hashlib.sha1(url.encode()).hexdigest()[:16]
     return CACHE_DIR / f"{h}.html"
@@ -52,16 +69,19 @@ def fetch(url: str, *, use_cache: bool = True) -> str:
         return r.text
 
 
-def search_listings(max_pages: int = 1, region: str | None = None) -> list[str]:
-    urls: list[str] = []
+def search_listings(max_pages: int = 1, region: str | None = None) -> list[tuple[str, float | None]]:
+    """[(url, prix de la carte)] — les pages de résultats sont TOUJOURS live
+    (jamais le cache) : c'est la seule source fraîche du prix et des nouvelles
+    annonces (les fiches détail, elles, sont en cache)."""
+    urls: list[tuple[str, float | None]] = []
     for page in range(1, max_pages + 1):
         page_url = SEARCH_URL + (f"?pageNumber={page}" if page > 1 else "")
         if region:
             sep = "&" if "?" in page_url else "?"
             page_url += f"{sep}regions={region}"
-        html = fetch(page_url)
+        html = fetch(page_url, use_cache=False)
         tree = HTMLParser(html)
-        page_urls: list[str] = []
+        page_urls: list[tuple[str, float | None]] = []
         for li in tree.css("li.search-results-listings-list__item"):
             a = li.css_first('a[property="significantLink"]')
             if a is None:
@@ -74,7 +94,9 @@ def search_listings(max_pages: int = 1, region: str | None = None) -> list[str]:
             # Ignore les fiches "vendu" (annonces de temoignages reaffichees).
             if "-vendu-" in href:
                 continue
-            page_urls.append(href if href.startswith("http") else BASE + href)
+            price_node = li.css_first(".search-results-listings-list__item-description__price")
+            price = _parse_money(price_node.text(strip=True)) if price_node else None
+            page_urls.append((href if href.startswith("http") else BASE + href, price))
         if not page_urls:
             break  # fin des resultats — evite de continuer sur des pages vides
         urls.extend(page_urls)
@@ -310,10 +332,22 @@ def fetch_listing(url: str) -> Listing:
 
 def crawl_listings(max_pages: int = 1, region: str | None = None):
     """Iterateur de Listing — interface uniforme pour la commande `crawl`."""
-    urls = search_listings(max_pages=max_pages, region=region)
-    for url in urls:
+    refetched = 0
+    for url, card_price in search_listings(max_pages=max_pages, region=region):
         try:
-            yield fetch_listing(url)
+            listing = fetch_listing(url)
+            if card_price and listing.asking_price != card_price:
+                if (_cache_age_h(_cache_path(url)) > STALE_REFETCH_MIN_AGE_H
+                        and refetched < STALE_REFETCH_MAX_PER_RUN):
+                    refetched += 1
+                    # Prix de la carte (live) ≠ fiche en cache ⇒ fiche périmée :
+                    # on la recharge (description, taxes, loyers ont pu changer).
+                    print(f"[duproprio] prix {listing.asking_price} -> {card_price}, "
+                          f"fiche rechargee: {url}")
+                    listing = parse_listing(url, fetch(url, use_cache=False))
+                if listing.asking_price != card_price:
+                    listing = listing.model_copy(update={"asking_price": card_price})
+            yield listing
         except Exception as e:
             # Yield None; le caller log/skip.
             print(f"[duproprio] echec {url}: {e}")
