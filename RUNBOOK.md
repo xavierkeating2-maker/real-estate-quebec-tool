@@ -226,6 +226,7 @@ Note: the radius was shortened from 175 km → 100 km (2026-08) so alerts stay w
 
 # Override dynamic assumptions (each defaults to -1 = auto)
 .venv/bin/qc-screener analyze-deal 22564119 --appreciation 3.0       # override the (shrunk) regional appreciation default
+.venv/bin/qc-screener analyze-deal 22564119 --source propriodirect   # ID cross-posted PD→Centris (same building): defaults to centris; pick the other row
 .venv/bin/qc-screener analyze-deal 22564119 --vacancy 4.0            # override SCHL vacancy
 .venv/bin/qc-screener analyze-deal 22564119 --rent-growth 3.0        # override SCHL rent CAGR
 .venv/bin/qc-screener analyze-deal 22564119 --expense-ratio 45       # override Lépine tiered ratio
