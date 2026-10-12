@@ -424,9 +424,14 @@ with tab_apercu:
     st.header("Vue d'ensemble du catalogue")
     df_all = load_listings()
     df = filter_by_distance(df_all)
+    # Dénominateur = même statut que le filtre (actives, ou toutes si on inclut
+    # les retirées) — sinon on compare des actives en rayon à un total incl. retirées.
+    pool = df_all if include_inactive else df_all[df_all["is_active"]]
+    kind = "annonces (actives + retirées)" if include_inactive else "actives"
     st.caption(
-        f"📍 Filtre actif: {len(df):,} / {len(df_all):,} annonces dans le rayon "
-        f"de {max_km} km."
+        f"📍 {len(df):,} {kind} dans un rayon de {max_km} km "
+        f"(sur {len(pool):,} au Québec · {len(pool) - len(df):,} hors rayon"
+        f"{'' if include_no_coords else ' ou sans coordonnées'})."
     )
 
     c1, c2, c3, c4, c5 = st.columns(5)
