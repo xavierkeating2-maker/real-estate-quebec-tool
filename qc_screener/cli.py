@@ -513,6 +513,10 @@ def analyze_deal(
     no_market: bool = typer.Option(False, help="Desactive l'estimation par cohortes de loyer"),
     expenses: float = typer.Option(0.0, help="Depenses annuelles (defaut: 40% des revenus)"),
     capex: float = typer.Option(0.0, help="Renos initiales avant stabilisation"),
+    rent_reset_years: int = typer.Option(
+        1, min=1,
+        help="Rattrapage TAL: l'ecart revenus annonce -> stabilises se realise lineairement sur N ans (1 = immediat).",
+    ),
     down_pct: float = typer.Option(20.0, help="Mise de fonds %"),
     rate: float = typer.Option(5.5, help="Taux hypothecaire %"),
     am_years: int = typer.Option(25, help="Amortissement (annees)"),
@@ -650,6 +654,12 @@ def analyze_deal(
         vacancy_rate=vacancy_frac,
         annual_rent_growth=rent_growth_frac,
         expense_ratio=expense_ratio_frac,
+        in_place_revenue=(
+            listing.annual_gross_revenue
+            if stabilized_revenue and listing.annual_gross_revenue
+            and stabilized_revenue > listing.annual_gross_revenue else None
+        ),
+        rent_reset_years=rent_reset_years,
     )
     if inputs.purchase_price <= 0 or inputs.gross_annual_revenue <= 0:
         console.print("[red]Prix d'achat et revenus stabilises requis.[/red]")
@@ -684,6 +694,9 @@ def analyze_deal(
         + f"\nVacance:         {vacancy_frac*100:>+5.2f} %/an  [dim]({vacancy_source})[/dim]"
         + f"\nLoyer +/an:      {rent_growth_frac*100:>+5.2f} %/an  [dim]({rent_growth_source})[/dim]"
         + f"\nDep./Revenus:    {expense_ratio_frac*100:>+5.2f} %    [dim]({expense_ratio_source})[/dim]"
+        + (f"\nRattrapage TAL:  {inputs.rent_reset_years} ans  [dim](annonce "
+           f"{inputs.in_place_revenue:,.0f} $ -> stabilise lineairement)[/dim]"
+           if inputs.in_place_revenue and inputs.rent_reset_years > 1 else "")
     )
     console.print(Panel(header, title="Hypotheses", border_style="cyan"))
 

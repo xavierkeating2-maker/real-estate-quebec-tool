@@ -6,7 +6,7 @@ sur N annees (TGA, MRB, NOI, cashflow/porte, valeur, dette, equite), IRR
 5 ans, mise de fonds totale (incl. taxe de bienvenue + CMHC si applicable),
 table de sensibilite prix x revenus stabilises.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import valuation
 
@@ -20,6 +20,12 @@ class DealInputs:
     known_taxes: float | None = None      # taxes municipales + scolaires connues; sert de plancher aux depenses
     expense_ratio: float = 0.40
     vacancy_rate: float = 0.05
+
+    # Rattrapage des loyers (TAL) : les locataires en place gardent leur bail —
+    # l'ecart entre revenus actuels et stabilises ne se realise qu'au roulement.
+    # Annee y realise min(1, y / rent_reset_years) de l'ecart. 1 = immediat.
+    in_place_revenue: float | None = None  # revenus actuels (annonce); ignore si >= stabilises
+    rent_reset_years: int = 1
 
     # Financement
     down_payment_pct: float = 0.20
@@ -206,9 +212,31 @@ def irr(cashflows: list[float], guess: float = 0.10) -> float | None:
 # ─────────────────────────  Analyse  ─────────────────────────
 
 
+def _revenue(d: DealInputs, year: int) -> float:
+    """Revenus bruts de l'annee : en place → stabilises, rampe lineaire sur
+    `rent_reset_years` (les deux croissent au meme taux de croissance)."""
+    target = d.gross_annual_revenue
+    # Hausse seulement : des revenus stabilises *sous* l'annonce ne sont pas
+    # un rattrapage (ce sont des donnees en desaccord) — pas de rampe.
+    if (d.in_place_revenue is not None and d.rent_reset_years > 1
+            and d.gross_annual_revenue > d.in_place_revenue):
+        realized = min(1.0, year / d.rent_reset_years)
+        target = d.in_place_revenue + realized * (d.gross_annual_revenue - d.in_place_revenue)
+    return target * (1 + d.annual_rent_growth) ** (year - 1)
+
+
+def stabilized_noi(d: DealInputs) -> float:
+    """NOI stabilise (annee de reference, sans croissance ni rampe) — celui de
+    la Valorisation. == NOI annee 1 quand rent_reset_years == 1."""
+    return valuation.estimate_noi(
+        d.gross_annual_revenue, d.vacancy_rate, d.expense_ratio,
+        d.known_taxes, d.annual_expenses,
+    )
+
+
 def _snapshot(d: DealInputs, year: int, mortgage_principal: float,
               mortgage_payment: float, vtb_payment: float) -> DealSnapshot:
-    revenue = d.gross_annual_revenue * (1 + d.annual_rent_growth) ** (year - 1)
+    revenue = _revenue(d, year)
     effective = revenue * (1 - d.vacancy_rate)
     # Depenses de base (annee de reference) via la source unique dans
     # valuation.py — garantit que le NOI annee 1 de la projection == le NOI
@@ -305,25 +333,9 @@ def sensitivity(d: DealInputs, prices: list[float], revenues: list[float]) -> li
     for p in prices:
         row = []
         for r in revenues:
-            d2 = DealInputs(
-                purchase_price=p,
-                units=d.units,
-                gross_annual_revenue=r,
-                annual_expenses=d.annual_expenses,
-                expense_ratio=d.expense_ratio,
-                vacancy_rate=d.vacancy_rate,
-                down_payment_pct=d.down_payment_pct,
-                mortgage_rate=d.mortgage_rate,
-                amortization_years=d.amortization_years,
-                vtb_pct=d.vtb_pct,
-                vtb_rate=d.vtb_rate,
-                initial_capex=d.initial_capex,
-                other_closing_pct=d.other_closing_pct,
-                annual_rent_growth=d.annual_rent_growth,
-                annual_expense_growth=d.annual_expense_growth,
-                annual_appreciation=d.annual_appreciation,
-                sell_costs_pct=d.sell_costs_pct,
-            )
+            # replace() garde TOUS les autres champs (taxes connues, rampe…) :
+            # la cellule centrale == la projection principale.
+            d2 = replace(d, purchase_price=p, gross_annual_revenue=r)
             a = analyze(d2, horizon=5)
             row.append({
                 "price": p,

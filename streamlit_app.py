@@ -16,7 +16,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from qc_screener.analyzer import DealInputs, analyze, sensitivity, estimate_expense_ratio
+from qc_screener.analyzer import DealInputs, analyze, sensitivity, estimate_expense_ratio, stabilized_noi
 from qc_screener.cities import normalize_city
 from qc_screener.config import LepineCriteria, LocationFilter
 from qc_screener.geo import haversine_km
@@ -1091,6 +1091,28 @@ with tab_analyse:
                 key=f"exp_{k}", help=f"Défaut: {exp_source}",
             )
             hp4.caption(f"📊 {exp_source}")
+            # Rattrapage TAL : n'a d'effet que si les revenus stabilisés
+            # dépassent les revenus en place (annonce) — hausse seulement.
+            in_place_rev = (
+                float(listed_rev_val)
+                if listed_rev_val and float(stabilized_revenue) > float(listed_rev_val)
+                else None
+            )
+            if in_place_rev:
+                reset_years = st.slider(
+                    "Rattrapage des loyers (ans)", 1, 10, 1, key=f"reset_{k}",
+                    help="TAL : les baux en place ne se réajustent qu'au roulement. "
+                         "1 = revenus stabilisés dès l'an 1; N = l'écart en place → "
+                         "stabilisé se réalise linéairement sur N ans.",
+                )
+                st.caption(
+                    f"📊 En place {fmt_money(in_place_rev)}/an → stabilisé "
+                    f"{fmt_money(stabilized_revenue)}/an "
+                    f"({(stabilized_revenue / in_place_rev - 1) * 100:+.0f} %). "
+                    "Roulement typique d'un plex : 3-5 ans pour l'essentiel des logements."
+                )
+            else:
+                reset_years = 1
 
         appr_frac = appr_slider / 100
         vac_frac = vac_slider / 100
@@ -1130,6 +1152,8 @@ with tab_analyse:
                 vacancy_rate=vac_frac,
                 annual_rent_growth=rg_frac,
                 expense_ratio=exp_frac,
+                in_place_revenue=in_place_rev,
+                rent_reset_years=int(reset_years),
             )
             if known_taxes:
                 st.caption(
@@ -1203,7 +1227,7 @@ with tab_analyse:
             # ─────────────────────────  Valorisation  ─────────────────────────
             st.divider()
             st.subheader("🏷️ Valorisation")
-            subj_noi = res.year_1.noi  # NOI stabilisé — mêmes hypothèses que la projection
+            subj_noi = stabilized_noi(inputs)  # == NOI an 1 sauf rattrapage TAL étalé
             cohort_sub, cohort_tier = cohort_subset(
                 load_listings(), listing_row.get("region"), listing_row.get("unit_bucket")
             )

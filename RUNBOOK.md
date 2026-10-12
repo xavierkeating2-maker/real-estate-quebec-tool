@@ -223,6 +223,7 @@ Note: the radius was shortened from 175 km → 100 km (2026-08) so alerts stay w
 .venv/bin/qc-screener analyze-deal 22564119 --unit-mix 2,2,1         # custom unit mix
 .venv/bin/qc-screener analyze-deal 22564119 --vtb-pct 10 --vtb-rate 6.5  # vendor balance
 .venv/bin/qc-screener analyze-deal 22564119 --no-market              # use listing's reported revenue, skip cohort lookup
+.venv/bin/qc-screener analyze-deal 22564119 --rent-reset-years 5     # TAL: ramp listed → stabilized revenue over 5 yrs (upside only; default 1 = immediate)
 
 # Override dynamic assumptions (each defaults to -1 = auto)
 .venv/bin/qc-screener analyze-deal 22564119 --appreciation 3.0       # override the (shrunk) regional appreciation default
@@ -343,7 +344,7 @@ Source modules: `qc_screener/{duproprio,proprio_direct,centris,kijiji,logisquebe
 | 🔍 Annonces          | Filterable table (source, units, price, distance), Lépine badge, Δ prix 30j, **cap implicite + cap fondé + écart vs marché** cols, **🚩 Situation** col (LLM deal-flags), "sous le marché de cohorte" filter |
 | 🗺️ Carte             | OpenStreetMap with all geolocated listings, colorable by metric |
 | 💎 Aubaines          | Scatter prix/éval × MRB, Lépine sweet-spot shaded; same cap/écart cols |
-| 📊 Analyseur de deal | Pick a listing (PD→Centris cross-posted twins appear once, Centris preferred — see `twins.py`), slide offer/financing/unit-mix → live projection; mini price-history chart; **🏷️ Valorisation** section (fundamental cap band + **cap fondé** cohort benchmark on underwriter opex + **NOI vendeur vs souscripteur** bridge (seller-style NOI → vacancy/mgmt/maintenance/reserve → underwriter NOI, "prix justifié au cap du vendeur", cohort cushion; also a panel in `analyze-deal`) + prix cible @ TGA + DSCR "valeur bancable" + comparables + reconciliation); **🧾 Dépenses déclarées** panel (Centris itemized partial opex); **🚩 red banner** when the listing is a teardown/project/pro-forma (excluded, metrics unreliable) |
+| 📊 Analyseur de deal | Pick a listing (PD→Centris cross-posted twins appear once, Centris preferred — see `twins.py`), slide offer/financing/unit-mix → live projection (incl. **Rattrapage des loyers** TAL ramp slider when stabilized > listed revenue); mini price-history chart; **🏷️ Valorisation** section (fundamental cap band + **cap fondé** cohort benchmark on underwriter opex + **NOI vendeur vs souscripteur** bridge (seller-style NOI → vacancy/mgmt/maintenance/reserve → underwriter NOI, "prix justifié au cap du vendeur", cohort cushion; also a panel in `analyze-deal`) + prix cible @ TGA + DSCR "valeur bancable" + comparables + reconciliation); **🧾 Dépenses déclarées** panel (Centris itemized partial opex); **🚩 red banner** when the listing is a teardown/project/pro-forma (excluded, metrics unreliable) |
 | 🏘️ Loyers            | Cohort medians + box-plots                                      |
 | 📡 Signal régional   | Registre foncier: ratio distress + YoY transfers per region + price YoY / projection appreciation |
 | 📖 Méthode           | Lépine vocabulary explainer, incl. the two valuation methods    |
