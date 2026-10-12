@@ -818,6 +818,39 @@ rents_app = typer.Typer(help="Comparables de loyer (Kijiji)")
 app.add_typer(rents_app, name="rents")
 
 
+def _rent_gap_city_slugs(conn, min_comps: int) -> list[str]:
+    """Slugs LogisQuebec des villes IN-RADIUS avec annonces actives mais
+    < min_comps comparables de loyer — pour auto-cibler les cohortes a remplir."""
+    from collections import Counter
+    from .cities import normalize_city, _strip_accents
+    from .config import LocationFilter
+    from .geo import haversine_km
+    from .models import Listing
+
+    loc = LocationFilter()
+    comp_counts: Counter = Counter()
+    for (city,) in conn.execute("SELECT city FROM rent_comps"):
+        if city:
+            comp_counts[city] += 1
+    gaps: set[str] = set()
+    for (payload,) in conn.execute("SELECT payload FROM listings WHERE is_active=1"):
+        try:
+            L = Listing.model_validate_json(payload)
+        except Exception:
+            continue
+        if L.lat is None or L.lon is None:
+            continue
+        if haversine_km(loc.home_lat, loc.home_lon, L.lat, L.lon) > loc.max_km:
+            continue
+        canon = normalize_city(L.city)
+        if not canon or comp_counts.get(canon, 0) >= min_comps:
+            continue
+        slug = _strip_accents(canon).lower().replace(" ", "-")
+        if slug:
+            gaps.add(slug)
+    return sorted(gaps)
+
+
 @rents_app.command("fetch")
 def rents_fetch(
     source: str = typer.Option("kijiji", help=f"Source: {', '.join(RENT_SOURCES)}"),
@@ -829,6 +862,13 @@ def rents_fetch(
              "'drummondville,sorel,salaberry') — ne crawle que ces villes, "
              "pour remplir les cohortes des marches secondaires.",
     ),
+    target_gaps: bool = typer.Option(
+        False, "--target-gaps",
+        help="LogisQuebec: cible automatiquement les villes IN-RADIUS qui ont "
+             "des annonces actives mais < --min-comps comparables de loyer. "
+             "Auto-maintenu (pour le job weekly).",
+    ),
+    min_comps: int = typer.Option(5, help="Seuil de comparables pour --target-gaps."),
     db: Path = typer.Option(DEFAULT_DB, help="Chemin de la base SQLite"),
 ) -> None:
     """Telecharge des annonces de location pour estimer les loyers du marche."""
@@ -840,10 +880,21 @@ def rents_fetch(
     kwargs = {"max_pages": max_pages}
     if source == "logisquebec":
         kwargs["max_listings"] = max_listings
+        slugs: list[str] = []
         if cities:
-            kwargs["cities"] = [s.strip() for s in cities.split(",") if s.strip()]
-    elif cities:
-        console.print("[yellow]--cities n'est supporte que pour logisquebec.[/yellow]")
+            slugs += [s.strip() for s in cities.split(",") if s.strip()]
+        if target_gaps:
+            gap_slugs = _rent_gap_city_slugs(conn, min_comps)
+            console.print(
+                f"[cyan]--target-gaps[/cyan]: {len(gap_slugs)} villes in-radius "
+                f"avec < {min_comps} comparables → {', '.join(gap_slugs[:12])}"
+                + (" …" if len(gap_slugs) > 12 else "")
+            )
+            slugs += gap_slugs
+        if slugs:
+            kwargs["cities"] = sorted(set(slugs))
+    elif cities or target_gaps:
+        console.print("[yellow]--cities/--target-gaps ne s'appliquent qu'a logisquebec.[/yellow]")
     count = 0
     for comp in mod.crawl_rent_comps(**kwargs):
         storage.upsert_rent_comp(conn, comp)

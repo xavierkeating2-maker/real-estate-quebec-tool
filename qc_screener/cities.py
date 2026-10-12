@@ -56,6 +56,46 @@ _CANONICAL: dict[str, str] = {
     "magog": "Magog",
     "alma": "Alma",
     "val-d-or": "Val-d'Or",
+    # ── Arrondissements de Montréal → Montréal (meme cohorte de loyer; les
+    #    comps Kijiji sont de toute facon etiquetes "Montréal" au niveau ville).
+    #    Cle en forme accent-strip + minuscule + St→Saint (comme la normalisation).
+    "ahuntsic-cartierville": "Montréal",
+    "anjou": "Montréal",
+    "cote-des-neiges-notre-dame-de-grace": "Montréal",
+    "lachine": "Montréal",
+    "lasalle": "Montréal",
+    "le-plateau-mont-royal": "Montréal",
+    "plateau-mont-royal": "Montréal",
+    "le-sud-ouest": "Montréal",
+    "mercier-hochelaga-maisonneuve": "Montréal",
+    "montreal-nord": "Montréal",
+    "outremont": "Montréal",
+    "pierrefonds-roxboro": "Montréal",
+    "riviere-des-prairies-pointe-aux-trembles": "Montréal",
+    "riviere-des-prairies": "Montréal",
+    "pointe-aux-trembles": "Montréal",
+    "rosemont-la-petite-patrie": "Montréal",
+    "saint-laurent": "Montréal",
+    "saint-leonard": "Montréal",
+    "verdun": "Montréal",
+    "ville-marie": "Montréal",
+    "villeray-saint-michel-parc-extension": "Montréal",
+    "l-ile-bizard-sainte-genevieve": "Montréal",
+    # ── Secteurs de Laval → Laval
+    "chomedey": "Laval",
+    "laval-des-rapides": "Laval",
+    "duvernay": "Laval",
+    "vimont": "Laval",
+    "auteuil": "Laval",
+    "fabreville": "Laval",
+    "sainte-dorothee": "Laval",
+    "pont-viau": "Laval",
+    "laval-ouest": "Laval",
+    "sainte-rose": "Laval",
+    "saint-vincent-de-paul": "Laval",
+    # ── Secteurs de Longueuil → Longueuil
+    "le-vieux-longueuil": "Longueuil",
+    "greenfield-park": "Longueuil",
 }
 
 
