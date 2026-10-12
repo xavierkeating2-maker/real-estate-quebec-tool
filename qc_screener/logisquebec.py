@@ -141,12 +141,25 @@ def _build_comp(url: str, html: str) -> RentComp | None:
     )
 
 
-def crawl_rent_comps(max_pages: int = 1, max_listings: int = 300) -> Iterator[RentComp]:
-    """Iter de RentComp. `max_pages` ignore (sitemap est plat); utiliser max_listings."""
+def crawl_rent_comps(
+    max_pages: int = 1,
+    max_listings: int = 300,
+    cities: list[str] | None = None,
+) -> Iterator[RentComp]:
+    """Iter de RentComp. `max_pages` ignore (sitemap est plat); utiliser max_listings.
+
+    `cities`: liste de slugs (ex ["drummondville","sorel","salaberry"]) — ne
+    garde que les URLs du sitemap contenant un de ces slugs, et les prend TOUTES
+    (jusqu'a max_listings) plutot qu'un echantillon uniforme. Sert a remplir les
+    cohortes de loyer des villes secondaires ou les annonces se trouvent."""
     with _client() as c:
         urls = _apartment_urls(c)
-        # Echantillonnage uniforme: pas constant pour couvrir toute la liste.
-        if len(urls) > max_listings:
+        if cities:
+            slugs = [s.strip().lower() for s in cities if s and s.strip()]
+            urls = [u for u in urls if any(sl in u.lower() for sl in slugs)]
+            urls = urls[:max_listings]
+        elif len(urls) > max_listings:
+            # Echantillonnage uniforme: pas constant pour couvrir toute la liste.
             step = len(urls) // max_listings
             urls = urls[::max(1, step)][:max_listings]
         for url in urls:

@@ -66,16 +66,50 @@ def _strip_accents(s: str) -> str:
     )
 
 
+# Connecteurs mis en minuscule a l'affichage (convention toponymique QC).
+_CONNECTORS = {
+    "de", "des", "du", "la", "le", "les", "aux", "au", "et", "sur", "sous",
+    "d", "l",
+}
+
+
+def _expand_saint(s: str) -> str:
+    """St-/St./St  → Saint- ; Ste-/Ste./Ste → Sainte-. Ste AVANT St (prefixe).
+    Convertit toujours le separateur en tiret pour converger "St " et "St-"."""
+    s = re.sub(r"\bSte\.?[\s-]+", "Sainte-", s, flags=re.I)
+    # St NON suivi de 'e' (deja traite), puis separateur -> Saint-
+    s = re.sub(r"\bSt(?!e)\.?[\s-]+", "Saint-", s, flags=re.I)
+    return s
+
+
+def _deterministic_canonical(cand: str) -> str:
+    """Forme canonique stable pour les villes hors `_CANONICAL`: accent-strip +
+    title-case + connecteurs en minuscule. Converge les variantes casse/accent
+    d'une meme ville (ex "sorel-tracy" et "Sorel-Tracy" → "Sorel-Tracy";
+    "sainte-adele" et "Sainte-Adèle" → "Sainte-Adele")."""
+    c = _strip_accents(cand).strip()
+    c = re.sub(r"\s+", " ", c).title()
+    # Reabaisse les connecteurs (title() les a capitalises: "De" → "de").
+    return re.sub(
+        r"[A-Za-z']+",
+        lambda m: m.group(0).lower() if m.group(0).lower() in _CONNECTORS else m.group(0),
+        c,
+    )
+
+
 def normalize_city(raw: str | None) -> str | None:
-    """Tente de fusionner les variantes vers un nom canonique.
+    """Fusionne les variantes d'une meme ville vers UN nom canonique commun —
+    pour que les cohortes de loyer matchent les annonces, peu importe la source.
 
     Strategie:
-    1. Si parentheses en fin (ex "X (Montréal)"), candidat #1 = contenu des parens.
-    2. Si " / " present (ex "Longueuil / South Shore"), candidat = partie avant.
+    1. Parentheses en fin (ex "X (Montréal)") → candidat #1 = contenu des parens.
+    2. " / " present (ex "Longueuil / South Shore") → candidat = partie avant.
     3. Candidat fallback = chaine telle quelle.
-    Pour chaque candidat: enleve prefixe "City of ", strip accents, lowercase,
-    cherche match exact dans _CANONICAL. Sinon: cherche un sous-mot canonique
-    (>=5 chars) dans la chaine — capte "Vieux-Montréal" → "Montréal".
+    Pour chaque candidat: expand St-/Ste-, enleve "City of ", strip accents +
+    lowercase → cherche dans `_CANONICAL` (match exact, puis sous-mot >=5 chars).
+    SANS match: on retombe sur `_deterministic_canonical` (accent-strip +
+    title-case) — AU LIEU de renvoyer la chaine brute, sinon un slug Centris
+    ("sorel-tracy") et un titre LogisQc ("Sorel-Tracy") ne convergent jamais.
     """
     if not raw:
         return None
@@ -89,11 +123,13 @@ def normalize_city(raw: str | None) -> str | None:
     candidates.append(s)
 
     for cand in candidates:
-        c = re.sub(r"^City of\s+", "", cand, flags=re.I).strip()
+        c = _expand_saint(re.sub(r"^City of\s+", "", cand, flags=re.I).strip())
         key = _strip_accents(c).lower()
         if key in _CANONICAL:
             return _CANONICAL[key]
         for canon_key, canon in _CANONICAL.items():
             if len(canon_key) >= 5 and canon_key in key:
                 return canon
-    return candidates[0] if candidates else None
+    # Fallback deterministe (converge casse/accent/St) au lieu du brut.
+    first = _expand_saint(candidates[0]) if candidates else None
+    return _deterministic_canonical(first) if first else None

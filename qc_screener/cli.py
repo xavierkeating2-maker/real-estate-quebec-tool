@@ -823,6 +823,12 @@ def rents_fetch(
     source: str = typer.Option("kijiji", help=f"Source: {', '.join(RENT_SOURCES)}"),
     max_pages: int = typer.Option(3, help="Pages a parcourir (Kijiji)"),
     max_listings: int = typer.Option(300, help="Limite d'annonces (LogisQuebec)"),
+    cities: str = typer.Option(
+        None, "--cities",
+        help="LogisQuebec: slugs de villes separes par virgule (ex "
+             "'drummondville,sorel,salaberry') — ne crawle que ces villes, "
+             "pour remplir les cohortes des marches secondaires.",
+    ),
     db: Path = typer.Option(DEFAULT_DB, help="Chemin de la base SQLite"),
 ) -> None:
     """Telecharge des annonces de location pour estimer les loyers du marche."""
@@ -834,6 +840,10 @@ def rents_fetch(
     kwargs = {"max_pages": max_pages}
     if source == "logisquebec":
         kwargs["max_listings"] = max_listings
+        if cities:
+            kwargs["cities"] = [s.strip() for s in cities.split(",") if s.strip()]
+    elif cities:
+        console.print("[yellow]--cities n'est supporte que pour logisquebec.[/yellow]")
     count = 0
     for comp in mod.crawl_rent_comps(**kwargs):
         storage.upsert_rent_comp(conn, comp)
