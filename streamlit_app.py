@@ -23,7 +23,7 @@ from qc_screener.geo import haversine_km
 from qc_screener.lepine import compute_metrics, screen
 from qc_screener.market import estimate_market_revenue
 from qc_screener.models import Listing
-from qc_screener import regions as regions_mod, registre_foncier, schl, valuation
+from qc_screener import regions as regions_mod, registre_foncier, schl, twins, valuation
 
 DB_PATH = Path("data/screener.db")
 
@@ -165,6 +165,14 @@ def load_listings() -> pd.DataFrame:
             "rev_per_door": rev_per_door,
             "is_mixed_use": is_mixed_use,
         })
+    # Jumeaux cross-postés pd → Centris (même immeuble, même source_id) : un
+    # seul représentant, sinon l'immeuble compte double dans les totaux et les
+    # médianes de cohorte. Préférence : active, puis Centris.
+    records, twin_of = twins.collapse(
+        records, lambda r: (r["source"], r["source_id"], r["city"], r["is_active"])
+    )
+    for r in records:
+        r["twin_source"] = twin_of.get((r["source"], r["source_id"]))
     df = pd.DataFrame(records)
     if df.empty:
         return df
@@ -774,6 +782,12 @@ with tab_analyse:
                             format_func=lambda i: choices[i])
         sid = df_idx.index[idx]
         listing_row = df_idx.iloc[idx]
+        twin_src = listing_row.get("twin_source")
+        if isinstance(twin_src, str) and twin_src:
+            st.caption(
+                f"🔁 Aussi publiée sur **{twin_src}** sous le même numéro (même "
+                f"immeuble) — affichée une seule fois, version **{listing_row['source']}**."
+            )
 
         # Bandeau: annonce sans revenu réel (terrain/projet/sinistre) → exclue
         # du screen; ses cap/MRB ne veulent rien dire tels quels.

@@ -222,13 +222,14 @@ def find_listing(
     """Retrouve une annonce par `source_id` → ((source, url, payload), sources).
 
     propriodirect syndique vers Centris sous le MEME source_id (meme immeuble,
-    deux lignes). Sans `source`, choix deterministe : Centris d'abord (donnees
-    plus completes, cf. notify), puis active, puis la plus recente. `sources`
+    deux lignes). Sans `source`, choix deterministe — meme regle que le
+    catalogue (`twins.collapse`) : active d'abord, puis Centris (donnees plus
+    completes), puis la plus recente. `sources`
     liste toutes les sources portant cet ID pour que l'appelant le signale.
     """
     rows = conn.execute(
         "SELECT source, url, payload FROM listings WHERE source_id = ? "
-        "ORDER BY (source = 'centris') DESC, COALESCE(is_active, 1) DESC, "
+        "ORDER BY COALESCE(is_active, 1) DESC, (source = 'centris') DESC, "
         "fetched_at DESC",
         (source_id,),
     ).fetchall()

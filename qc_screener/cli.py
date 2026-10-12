@@ -5,7 +5,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import centris, duproprio, kijiji, llm_extract, logisquebec, market, notify as notify_mod, proprio_direct, registre_foncier, regions as regions_mod, schl, storage
+from . import centris, duproprio, kijiji, llm_extract, logisquebec, market, notify as notify_mod, proprio_direct, registre_foncier, regions as regions_mod, schl, storage, twins
 from .analyzer import DealInputs, analyze, estimate_expense_ratio
 from .config import LepineCriteria, LocationFilter, NotifyConfig
 from .geo import haversine_km
@@ -192,6 +192,21 @@ def prune(
     )
 
 
+def _collapsed_rows(conn, where: str) -> list[Listing]:
+    """Annonces du catalogue, jumeaux cross-postes pd → Centris collapses en un
+    seul immeuble (cf. `twins`) pour ne pas le lister/compter deux fois."""
+    listings = [
+        (Listing.model_validate_json(payload), bool(active if active is not None else 1))
+        for payload, active in conn.execute(
+            f"SELECT payload, is_active FROM listings{where}"
+        )
+    ]
+    kept, _ = twins.collapse(
+        listings, lambda la: (la[0].source, la[0].source_id, la[0].city, la[1])
+    )
+    return [listing for listing, _ in kept]
+
+
 @app.command()
 def run(
     db: Path = typer.Option(DEFAULT_DB, help="Chemin de la base SQLite"),
@@ -211,7 +226,7 @@ def run(
     loc = LocationFilter()
     conn = storage.connect(db)
     where = "" if include_inactive else " WHERE is_active = 1"
-    rows = conn.execute(f"SELECT payload FROM listings{where}").fetchall()
+    rows = _collapsed_rows(conn, where)
     if not rows:
         console.print("[yellow]Aucune annonce. Faire `crawl` d'abord.[/yellow]")
         raise typer.Exit(1)
@@ -219,8 +234,7 @@ def run(
     results = []
     passed = 0
     n_skipped_distance = 0
-    for (payload,) in rows:
-        listing = Listing.model_validate_json(payload)
+    for listing in rows:
         if max_km > 0 and listing.lat is not None and listing.lon is not None:
             dist = haversine_km(loc.home_lat, loc.home_lon, listing.lat, listing.lon)
             if dist > max_km:
@@ -304,7 +318,7 @@ def value(
     loc = LocationFilter()
     conn = storage.connect(db)
     where = "" if include_inactive else " WHERE is_active = 1"
-    rows = conn.execute(f"SELECT payload FROM listings{where}").fetchall()
+    rows = _collapsed_rows(conn, where)
 
     macro: dict[str, dict] = {}
     if not no_macro:
@@ -316,8 +330,7 @@ def value(
             no_macro = True
 
     ranked = []
-    for (payload,) in rows:
-        listing = Listing.model_validate_json(payload)
+    for listing in rows:
         if listing.units and listing.units < min_units:
             continue
         if max_km > 0:

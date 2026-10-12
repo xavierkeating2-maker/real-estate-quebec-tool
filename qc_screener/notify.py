@@ -11,10 +11,8 @@ Un `crawl --full` ulterieur qui la ressuscite ne re-notifie pas.
 """
 from __future__ import annotations
 
-import re
 import sqlite3
 import time
-import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal
@@ -25,52 +23,12 @@ from .config import LepineCriteria, LocationFilter, NotifyConfig
 from .geo import haversine_km
 from .lepine import screen, _monthly_mortgage_payment
 from .models import Listing
+from .twins import SOURCE_PRIORITY, PhysKeys as _PhysKeys, phys_key as _phys_key
 
 NotificationKind = Literal["new", "drop", "watch"]
 
-# propriodirect syndique ses annonces vers Centris sous le MEME identifiant
-# numerique. Deux lignes (source, source_id) distinctes decrivent alors le meme
-# immeuble physique. On les dedoublonne au moment de notifier via une cle
-# (source_id, ville normalisee) — la ville sert de garde-fou contre une
-# hypothetique collision d'ID entre deux annonces non liees. Quand plusieurs
-# jumeaux sont candidats, on prefere Centris (donnees plus completes).
-_SOURCE_PRIORITY = {"centris": 0}
-
-
-def _city_key(city: str | None) -> str:
-    """Ville normalisee pour le garde-fou: accents replies (é→e, œ→oe) puis
-    alphanumerique seul — « Saint-Jérôme » et « saint-jerome » coincident."""
-    s = (city or "").lower().replace("œ", "oe").replace("æ", "ae")
-    s = "".join(
-        c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn"
-    )
-    return re.sub(r"[^0-9a-z]", "", s)
-
-
-def _phys_key(source_id: str, city: str | None) -> tuple[str, str]:
-    """Cle d'identite physique pour collapser les cross-postings pd/centris."""
-    return (source_id, _city_key(city))
-
-
-class _PhysKeys:
-    """Ensemble de cles physiques. Deux cles coincident si meme source_id et
-    villes egales OU l'une prefixe de l'autre — Centris suffixe parfois la
-    region au slug (« saint-donat-lanaudiere » vs « Saint-Donat » chez PD)."""
-
-    def __init__(self, keys=()) -> None:
-        self._by_id: dict[str, set[str]] = {}
-        for k in keys:
-            self.add(k)
-
-    def add(self, key: tuple[str, str]) -> None:
-        self._by_id.setdefault(key[0], set()).add(key[1])
-
-    def __contains__(self, key: tuple[str, str]) -> bool:
-        sid, city = key
-        return any(
-            c.startswith(city) or city.startswith(c)
-            for c in self._by_id.get(sid, ())
-        )
+# Jumeaux cross-postes pd → Centris : cf. `twins` (cle source_id + ville).
+_SOURCE_PRIORITY = SOURCE_PRIORITY
 
 
 @dataclass
