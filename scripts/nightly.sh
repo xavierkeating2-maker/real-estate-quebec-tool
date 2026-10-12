@@ -75,6 +75,10 @@ run_step prune   "$QCS" prune --days 7
 # by hand with a known budget.
 run_step extract "$QCS" extract --all --limit 400
 run_step notify  "$QCS" notify --scan
+# Reclaim disk: delete cached HTML for listings delisted >60j or orphaned.
+# Keeps DB rows + price_history (tiny, preserves sold-price comps). The HTML
+# cache has no TTL and grows ~5 GB otherwise.
+run_step cache-prune "$PROJECT_DIR/.venv/bin/python" scripts/prune_cache.py
 
 echo ""
 echo "==================================================="
