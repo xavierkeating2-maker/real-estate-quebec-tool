@@ -71,6 +71,11 @@ Measured 2026-09-21: extraction costs **~$0.00274/call** on Haiku 4.5, and **pro
 
 ## ✅ Done
 
+### 2026-10-11
+
+- **Cache-prune — reclaim disk from delisted/orphaned listing HTML** *(filed + done 2026-10-11)*
+  The per-listing HTML cache (`data/cache/{centris,duproprio,proprio_direct}/`) has no TTL and had grown to ~5 GB (4 GB Centris). `scripts/prune_cache.py` deletes HTML for listings delisted ≥60 days or orphaned (no DB row references them), keeping all active + recently-delisted. **Deliberately keeps DB rows + `price_history`** (tiny ~40 MB, and preserves the final asking price of sold listings — the raw material for the transaction-cap benchmark idea). `--dry-run` + a <100-active-listings safeguard. Wired into `nightly.sh` after notify. First run reclaimed 0.97 GB (1,562 files; 4.9 → 4.0 GB). Commit `a03ec4b`. (Also note: the earlier `extract --limit 400` nightly spend-guard, commit `4cc9fe6`, after the ~$17 cache-bust re-extraction surprise.)
+
 ### 2026-09-21
 
 - **LLM flags non-income listings (teardown / project / pro-forma) → excluded from screen** *(filed + done 2026-09-21)*
