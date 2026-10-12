@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import time
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal
@@ -36,9 +37,40 @@ NotificationKind = Literal["new", "drop", "watch"]
 _SOURCE_PRIORITY = {"centris": 0}
 
 
+def _city_key(city: str | None) -> str:
+    """Ville normalisee pour le garde-fou: accents replies (é→e, œ→oe) puis
+    alphanumerique seul — « Saint-Jérôme » et « saint-jerome » coincident."""
+    s = (city or "").lower().replace("œ", "oe").replace("æ", "ae")
+    s = "".join(
+        c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn"
+    )
+    return re.sub(r"[^0-9a-z]", "", s)
+
+
 def _phys_key(source_id: str, city: str | None) -> tuple[str, str]:
     """Cle d'identite physique pour collapser les cross-postings pd/centris."""
-    return (source_id, re.sub(r"[^0-9a-z]", "", (city or "").lower()))
+    return (source_id, _city_key(city))
+
+
+class _PhysKeys:
+    """Ensemble de cles physiques. Deux cles coincident si meme source_id et
+    villes egales OU l'une prefixe de l'autre — Centris suffixe parfois la
+    region au slug (« saint-donat-lanaudiere » vs « Saint-Donat » chez PD)."""
+
+    def __init__(self, keys=()) -> None:
+        self._by_id: dict[str, set[str]] = {}
+        for k in keys:
+            self.add(k)
+
+    def add(self, key: tuple[str, str]) -> None:
+        self._by_id.setdefault(key[0], set()).add(key[1])
+
+    def __contains__(self, key: tuple[str, str]) -> bool:
+        sid, city = key
+        return any(
+            c.startswith(city) or city.startswith(c)
+            for c in self._by_id.get(sid, ())
+        )
 
 
 @dataclass
@@ -210,19 +242,19 @@ def scan(
 
     # Cles d'immeubles deja notifiees sous n'importe quelle source: un jumeau
     # cross-poste (pd/centris partagent source_id) ne doit pas re-alerter.
-    notified_keys = {
+    notified_keys = _PhysKeys(
         _phys_key(sid, listing.city)
         for (listing, sid, notified_at, _, _) in parsed
         if notified_at is not None
-    }
-    watchlisted_keys = {
+    )
+    watchlisted_keys = _PhysKeys(
         _phys_key(sid, listing.city)
         for (listing, sid, _, _, watchlisted_at) in parsed
         if watchlisted_at is not None
-    }
+    )
 
     notifications: list[Notification] = []
-    seen_keys: set[tuple[str, str]] = set()
+    seen_keys = _PhysKeys()
     passing_statuses = {"pass", "pass_partial"} if include_partial else {"pass"}
 
     for listing, source_id, notified_at, last_price_notified, watchlisted_at in parsed:

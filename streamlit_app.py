@@ -767,7 +767,7 @@ with tab_analyse:
     else:
         df_idx = df.set_index("source_id")
         choices = [
-            f"{sid} · {row['city'] or '?'} · {row['units']}lgt · {fmt_money(row['asking_price'])}"
+            f"{sid} · {row['source']} · {row['city'] or '?'} · {row['units']}lgt · {fmt_money(row['asking_price'])}"
             for sid, row in df_idx.iterrows()
         ]
         idx = st.selectbox("Choisir une annonce", range(len(choices)),
@@ -1046,7 +1046,9 @@ with tab_analyse:
                 "Ajuste manuellement pour tester des scénarios."
             )
             # Nonces basées sur le listing pour recréer les sliders quand on change
-            k = f"assumptions_{sid}"
+            # source + id : un jumeau cross-poste (pd/centris, meme source_id)
+            # ne doit pas partager l'etat des curseurs.
+            k = f"assumptions_{listing_row['source']}_{sid}"
             hp1, hp2 = st.columns(2)
             appr_slider = hp1.slider(
                 "Appréciation (%/an)", -5.0, 15.0, float(appr_default * 100), step=0.1,

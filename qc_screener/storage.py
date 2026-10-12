@@ -216,6 +216,28 @@ def recent_price_drops(
     return results
 
 
+def find_listing(
+    conn: sqlite3.Connection, source_id: str, source: str | None = None
+) -> tuple[tuple[str, str, str] | None, list[str]]:
+    """Retrouve une annonce par `source_id` → ((source, url, payload), sources).
+
+    propriodirect syndique vers Centris sous le MEME source_id (meme immeuble,
+    deux lignes). Sans `source`, choix deterministe : Centris d'abord (donnees
+    plus completes, cf. notify), puis active, puis la plus recente. `sources`
+    liste toutes les sources portant cet ID pour que l'appelant le signale.
+    """
+    rows = conn.execute(
+        "SELECT source, url, payload FROM listings WHERE source_id = ? "
+        "ORDER BY (source = 'centris') DESC, COALESCE(is_active, 1) DESC, "
+        "fetched_at DESC",
+        (source_id,),
+    ).fetchall()
+    sources = [r[0] for r in rows]
+    if source:
+        rows = [r for r in rows if r[0] == source]
+    return (tuple(rows[0]) if rows else None), sources
+
+
 def mark_seen(conn: sqlite3.Connection, source: str, source_id: str) -> None:
     """Touche last_seen_at + reactive une annonce sans re-parser le payload.
     Utilise quand on voit une annonce dans une page de recherche mais qu'on ne

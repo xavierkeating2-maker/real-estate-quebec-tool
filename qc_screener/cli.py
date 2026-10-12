@@ -470,9 +470,30 @@ def extract(
     console.print(f"\n[bold]{ok}[/bold] OK · {err} erreurs")
 
 
+def _find_listing_or_exit(conn, source_id: str, source: str | None) -> tuple[str, str, str]:
+    """(source, url, payload) pour un source_id; signale un jumeau cross-poste
+    (meme ID sur propriodirect + centris) et la source retenue."""
+    row, sources = storage.find_listing(conn, source_id, source)
+    if not row:
+        where = f" (source {source})" if source else ""
+        console.print(f"[red]Annonce {source_id}{where} introuvable dans la base.[/red]")
+        if sources:
+            console.print(f"[dim]Sources disponibles: {', '.join(sources)}[/dim]")
+        raise typer.Exit(1)
+    if len(sources) > 1:
+        others = ", ".join(x for x in sources if x != row[0])
+        console.print(
+            f"[dim]ID {source_id} aussi publie sur {others} (meme immeuble) — "
+            f"source utilisee: {row[0]}. --source pour choisir.[/dim]"
+        )
+    return row
+
 @app.command()
 def analyze_deal(
-    source_id: str = typer.Argument(..., help="ID DuProprio (ex: 1133401)"),
+    source_id: str = typer.Argument(..., help="ID de l'annonce (ex: 1133401)"),
+    source: str = typer.Option(
+        None, help="Source si l'ID existe sur plusieurs portails (defaut: centris)"
+    ),
     offer: float = typer.Option(0.0, help="Prix d'offre (defaut: prix demande)"),
     stabilized_revenue: float = typer.Option(0.0, help="Revenus stabilises annuels (defaut: marche ou annonce)"),
     unit_mix: str = typer.Option(None, help="Mix de chambres, ex '2,2,1,2'. Defaut: tous 2ch (4 1/2)."),
@@ -504,14 +525,8 @@ def analyze_deal(
 ) -> None:
     """Analyse complete d'un deal: TGA, cashflow, mise de fonds, projection 5 ans."""
     conn = storage.connect(db)
-    row = conn.execute(
-        "SELECT payload FROM listings WHERE source_id=?", (source_id,)
-    ).fetchone()
-    if not row:
-        console.print(f"[red]Annonce {source_id} introuvable dans la base.[/red]")
-        raise typer.Exit(1)
-
-    listing = Listing.model_validate_json(row[0])
+    row = _find_listing_or_exit(conn, source_id, source)
+    listing = Listing.model_validate_json(row[2])
     if not listing.units:
         console.print("[red]Nombre de logements inconnu.[/red]")
         raise typer.Exit(1)
@@ -1097,17 +1112,14 @@ def notify_cmd(
 @app.command("price-history")
 def price_history_cmd(
     source_id: str = typer.Argument(..., help="ID de l'annonce"),
+    source: str = typer.Option(
+        None, help="Source si l'ID existe sur plusieurs portails (defaut: centris)"
+    ),
     db: Path = typer.Option(DEFAULT_DB, help="Chemin de la base SQLite"),
 ) -> None:
     """Affiche la timeline des prix demandes pour une annonce."""
     conn = storage.connect(db)
-    row = conn.execute(
-        "SELECT source, url, payload FROM listings WHERE source_id = ?", (source_id,)
-    ).fetchone()
-    if not row:
-        console.print(f"[red]Annonce {source_id} introuvable.[/red]")
-        raise typer.Exit(1)
-    src, url, _payload = row
+    src, url, _payload = _find_listing_or_exit(conn, source_id, source)
     history = storage.price_history(conn, src, source_id)
     if not history:
         console.print(f"[yellow]Aucun historique de prix pour {src}/{source_id}.[/yellow]")
