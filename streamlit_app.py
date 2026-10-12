@@ -21,7 +21,7 @@ from qc_screener.cities import normalize_city
 from qc_screener.config import LepineCriteria, LocationFilter
 from qc_screener.geo import haversine_km
 from qc_screener.lepine import compute_metrics, screen
-from qc_screener.market import estimate_market_revenue
+from qc_screener.market import default_unit_mix, estimate_market_revenue
 from qc_screener.models import Listing
 from qc_screener import regions as regions_mod, registre_foncier, schl, twins, valuation
 
@@ -143,6 +143,9 @@ def load_listings() -> pd.DataFrame:
                 if (L.lat is not None and L.lon is not None) else None
             ),
             "per_unit_rents": L.per_unit_rents,
+            "unit_sizes": L.unit_sizes,
+            "per_unit_sizes": L.per_unit_sizes,
+            "evaluation_year": L.evaluation_year,
             "renovations_done": L.renovations_done,
             "renovations_needed": L.renovations_needed,
             "rent_reset_potential": L.rent_reset_potential,
@@ -929,6 +932,7 @@ with tab_analyse:
                 "Évaluation": listing_row.get("municipal_evaluation"),
                 "Éval Terrain": listing_row.get("eval_land"),
                 "Éval Bâtiment": listing_row.get("eval_building"),
+                "Année du rôle d'éval.": listing_row.get("evaluation_year"),
                 "Revenus annoncés": listing_row.get("annual_gross_revenue"),
                 "Taxes municipales": listing_row.get("municipal_tax"),
                 "Taxes scolaires": listing_row.get("school_tax"),
@@ -946,8 +950,10 @@ with tab_analyse:
         )
         unit_mix_str = col2.text_input(
             "Mix de chambres (séparé par virgule)",
-            value=",".join(["2"] * units),
-            help="Ex pour un 4-plex avec deux 4½ et deux 3½: '2,2,1,1'",
+            value=",".join(str(b) for b in default_unit_mix(
+                units, listing_row.get("unit_sizes"), listing_row.get("per_unit_sizes"))),
+            help="Ex pour un 4-plex avec deux 4½ et deux 3½: '2,2,1,1'. Défaut : "
+                 "tailles déclarées par le portail (sinon lues par le LLM), sinon 2 ch.",
         )
         use_market = col3.toggle("Auto-remplir avec loyers du marché", value=True)
 

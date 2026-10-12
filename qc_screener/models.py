@@ -42,6 +42,11 @@ class Listing(BaseModel):
     # Évaluation séparée (le total est dans `municipal_evaluation`)
     eval_land: float | None = None
     eval_building: float | None = None
+    evaluation_year: int | None = None       # année du rôle (vieux rôle ⇒ éval sous-estimée)
+
+    # Tailles de logements DÉCLARÉES par le portail (champs structurés, pas le
+    # LLM) : ["4 1/2", "5 1/2"]. Sert au mix de chambres par défaut.
+    unit_sizes: list[str] = Field(default_factory=list)
 
     # Dépenses d'exploitation ventilées telles que DÉCLARÉES par le vendeur
     # (annuelles, {libellé: montant}). ATTENTION: c'est un sous-ensemble PARTIEL

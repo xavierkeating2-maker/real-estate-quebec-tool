@@ -159,12 +159,18 @@ def parse_listing(url: str, html: str) -> Listing:
         lat = float(lat_m.group(1))
         lon = float(lon_m.group(1))
 
-    # Description — depuis JSON-LD plus complete que la meta SEO.
+    # Description — le texte complet du vendeur (« commentaires du
+    # propriétaire »). Le "description" JSON-LD est tronqué (~400 car.) et
+    # coupe souvent les loyers; il ne sert plus que de repli.
     description: str | None = None
-    desc_m = re.search(r'"description"\s*:\s*"([^"]{50,5000})"', html)
-    if desc_m:
-        import html as html_mod
-        description = html_mod.unescape(desc_m.group(1).replace("\\n", " "))
+    desc_node = tree.css_first(".listing-owners-comments__description")
+    if desc_node:
+        description = desc_node.text(separator=" ", strip=True) or None
+    if not description:
+        desc_m = re.search(r'"description"\s*:\s*"([^"]{50,5000})"', html)
+        if desc_m:
+            import html as html_mod
+            description = html_mod.unescape(desc_m.group(1).replace("\\n", " "))
 
     addr_node = tree.css_first("p.listing-location__address")
     if addr_node:
@@ -189,6 +195,10 @@ def parse_listing(url: str, html: str) -> Listing:
 
     revenue: float | None = None
     eval_: float | None = None
+    eval_land: float | None = None
+    eval_building: float | None = None
+    evaluation_year: int | None = None
+    unit_sizes: list[str] = []
     year_built: int | None = None
     characteristics: dict[str, str] = {}
     for row in tree.css(".listing-box__dotted-row"):
@@ -202,10 +212,28 @@ def parse_listing(url: str, html: str) -> Listing:
         if not value or value == label:
             continue
         if "évaluation municipale" in label or "evaluation municipale" in label:
+            # Trois libellés : « Année de l'évaluation municipale » (20150701),
+            # « … du bâtiment », « … du terrain ». Le total n'est pas affiché :
+            # on le reconstruit (terrain + bâtiment) après la boucle.
+            if "année" in label or "annee" in label:
+                digits = "".join(ch for ch in value if ch.isdigit())
+                if len(digits) >= 4 and 1980 <= int(digits[:4]) <= 2100:
+                    evaluation_year = int(digits[:4])
+                continue
             parsed_eval = _parse_money(value)
-            # Garde-fou: meme famille que pour les revenus. Des vendeurs entrent
-            # "369 $" comme placeholder; aucune evaluation reelle < 20 000 $.
-            eval_ = parsed_eval if (parsed_eval is not None and parsed_eval >= 20_000) else None
+            # Garde-fou: des vendeurs entrent "369 $" comme placeholder.
+            if parsed_eval is None or parsed_eval < 1_000:
+                continue
+            if "terrain" in label:
+                eval_land = parsed_eval
+            elif "bâtiment" in label or "batiment" in label:
+                eval_building = parsed_eval
+            elif parsed_eval >= 20_000:
+                eval_ = parsed_eval
+        elif re.fullmatch(r"\d 1/2( et plus)?", label):
+            # « 4 1/2 » → « 1 » : nombre de logements de cette taille.
+            count = int(value) if value.isdigit() else 0
+            unit_sizes += [label.replace(" et plus", "")] * min(count, 50)
         elif "revenus annuels" in label or ("revenu" in label and "brut" in label):
             parsed = _parse_money(value)
             # Garde-fou: certains vendeurs entrent "44 $" comme placeholder.
@@ -225,6 +253,12 @@ def parse_listing(url: str, html: str) -> Listing:
             label_text = divs[1].text(strip=True)
             if 2 < len(label_text) < 60:
                 characteristics[label_text] = value
+
+    if eval_ is None and eval_building is not None:
+        total = eval_building + (eval_land or 0)
+        # Bâtiment seul sans terrain sous-estime le total : on ne le promeut
+        # en total que si le terrain est connu.
+        eval_ = total if (eval_land is not None and total >= 20_000) else None
 
     # Taxes annuelles depuis le tableau "Sommaire des depenses" (Desjardins calc).
     municipal_tax: float | None = None
@@ -252,6 +286,10 @@ def parse_listing(url: str, html: str) -> Listing:
         region=region,
         asking_price=asking_price,
         municipal_evaluation=eval_,
+        eval_land=eval_land,
+        eval_building=eval_building,
+        evaluation_year=evaluation_year,
+        unit_sizes=unit_sizes,
         annual_gross_revenue=revenue,
         units=units,
         year_built=year_built,

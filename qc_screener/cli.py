@@ -66,6 +66,8 @@ def crawl(
         # autres de crawler. Les annonces deja upsertees avant l'echec restent.
         try:
             for listing in mod.crawl_listings(max_pages=pages, region=region):
+                # Sans ceci, l'upsert efface les champs LLM a chaque crawl.
+                listing = llm_extract.with_cached_extraction(listing)
                 storage.upsert_listing(conn, listing)
                 count += 1
                 console.print(f"[green]ok[/green] {src}/{listing.source_id}  "
@@ -397,7 +399,7 @@ def extract(
     source_id: str = typer.Argument(None, help="ID d'une annonce specifique"),
     all_: bool = typer.Option(False, "--all", help="Traiter toutes les annonces avec description"),
     source: str = typer.Option(None, help="Filtre par source (duproprio/propriodirect/centris)"),
-    limit: int = typer.Option(0, help="Max d'annonces a traiter en batch (0 = illimite)"),
+    limit: int = typer.Option(0, help="Max d'appels API (extractions non cachees) par batch (0 = illimite)"),
     refresh: bool = typer.Option(False, help="Bypasse le cache (re-extrait meme si deja fait)"),
     db: Path = typer.Option(DEFAULT_DB, help="Chemin de la base SQLite"),
 ) -> None:
@@ -436,11 +438,20 @@ def extract(
             continue
         targets.append((src, sid, data, desc))
 
-    if limit > 0:
-        targets = targets[:limit]
+    # --limit borne les appels API payants, pas les extractions deja en cache
+    # (gratuites) : sinon le plafond se consomme a reappliquer du cache.
+    cached, uncached = [], []
+    for t in targets:
+        (cached if not refresh and llm_extract.cached_extraction(t[3]) else uncached).append(t)
+    deferred = 0
+    if limit > 0 and len(uncached) > limit:
+        deferred = len(uncached) - limit
+        uncached = uncached[:limit]
+    targets = cached + uncached
     console.print(
         f"À traiter: [bold]{len(targets)}[/bold]  "
-        f"(deja extraits: {skipped_done}, description trop courte: {skipped_short})"
+        f"(cache: {len(cached)}, API: {len(uncached)}, reportes: {deferred}; "
+        f"deja extraits: {skipped_done}, description trop courte: {skipped_short})"
     )
 
     try:
@@ -509,7 +520,7 @@ def analyze_deal(
     ),
     offer: float = typer.Option(0.0, help="Prix d'offre (defaut: prix demande)"),
     stabilized_revenue: float = typer.Option(0.0, help="Revenus stabilises annuels (defaut: marche ou annonce)"),
-    unit_mix: str = typer.Option(None, help="Mix de chambres, ex '2,2,1,2'. Defaut: tous 2ch (4 1/2)."),
+    unit_mix: str = typer.Option(None, help="Mix de chambres, ex '2,2,1,2'. Defaut: tailles declarees (portail, sinon LLM), sinon tous 2ch."),
     no_market: bool = typer.Option(False, help="Desactive l'estimation par cohortes de loyer"),
     expenses: float = typer.Option(0.0, help="Depenses annuelles (defaut: 40% des revenus)"),
     capex: float = typer.Option(0.0, help="Renos initiales avant stabilisation"),
@@ -572,7 +583,9 @@ def analyze_deal(
     if stabilized_revenue <= 0 and not no_market:
         mix = (
             [int(x) for x in unit_mix.split(",")] if unit_mix
-            else [2] * listing.units
+            else market.default_unit_mix(
+                listing.units, listing.unit_sizes, listing.per_unit_sizes
+            )
         )
         if len(mix) != listing.units:
             console.print(f"[red]--unit-mix doit avoir {listing.units} valeurs[/red]")

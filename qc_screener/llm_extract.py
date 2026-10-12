@@ -92,6 +92,35 @@ def _cache_path(key: str) -> Path:
     return CACHE_DIR / f"{key}.json"
 
 
+def cached_extraction(description: str | None) -> dict | None:
+    """Extraction deja payee pour cette description exacte (cache disque), sans
+    appel API. None si absente."""
+    if not description or len(description) < 50:
+        return None
+    cached = _cache_path(_cache_key(description))
+    if not cached.exists():
+        return None
+    try:
+        return json.loads(cached.read_text())
+    except (json.JSONDecodeError, OSError):
+        return None  # fichier corrompu → traité comme absent, re-extrait
+
+
+def with_cached_extraction(listing: "Listing") -> "Listing":
+    """Reapplique l'extraction en cache a une annonce fraichement parsee.
+
+    Le crawl reconstruit le payload depuis le HTML et ecraserait sinon les
+    champs LLM a chaque passage. Description inchangee → meme cle de cache →
+    champs restaures gratuitement; description modifiee → cache manquant →
+    l'etape `extract` la retraitera.
+    """
+    extracted = cached_extraction(listing.description)
+    if not extracted:
+        return listing
+    merged = apply_to_listing(listing.model_dump(mode="json"), extracted)
+    return type(listing).model_validate(merged)
+
+
 def extract(description: str, units_hint: int | None = None,
             client: anthropic.Anthropic | None = None,
             use_cache: bool = True) -> dict | None:
@@ -101,8 +130,10 @@ def extract(description: str, units_hint: int | None = None,
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     key = _cache_key(description)
     cached = _cache_path(key)
-    if use_cache and cached.exists():
-        return json.loads(cached.read_text())
+    if use_cache:
+        hit = cached_extraction(description)
+        if hit is not None:
+            return hit
 
     if client is None:
         client = _client()
@@ -130,7 +161,11 @@ def extract(description: str, units_hint: int | None = None,
         data = json.loads(text[start : end + 1])
     except json.JSONDecodeError:
         return None
-    cached.write_text(json.dumps(data, ensure_ascii=False))
+    # Écriture atomique : deux processus (nightly + extract manuel) écrivant la
+    # même clé laissaient des fichiers avec du JSON en trop (38 trouvés).
+    tmp = cached.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False))
+    os.replace(tmp, cached)
     return data
 
 

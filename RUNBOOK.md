@@ -254,7 +254,7 @@ Note: the radius was shortened from 175 km → 100 km (2026-08) so alerts stay w
 # LLM extraction (requires ANTHROPIC_API_KEY env var)
 export ANTHROPIC_API_KEY=sk-ant-...                                  # set once per shell
 .venv/bin/qc-screener extract 22564119                               # one listing
-.venv/bin/qc-screener extract --all --source centris --limit 50      # batch
+.venv/bin/qc-screener extract --all --source centris --limit 50      # batch: --limit caps PAID API calls; cached extractions are always re-applied (free)
 .venv/bin/qc-screener extract --all                                  # everything not yet extracted (~$1 for ~700 listings on Haiku 4.5)
 .venv/bin/qc-screener extract 22564119 --refresh                     # re-run, ignore cache
 
