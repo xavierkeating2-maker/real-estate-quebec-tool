@@ -16,6 +16,7 @@ from pathlib import Path
 import httpx
 from selectolax.parser import HTMLParser
 
+from .http_retry import send_with_retry
 from .models import Listing
 
 USER_AGENT = "qc-screener/0.1 (personal real-estate research)"
@@ -63,7 +64,7 @@ def fetch(url: str, *, use_cache: bool = True) -> str:
         return cached.read_text(encoding="utf-8")
     time.sleep(THROTTLE_SECONDS)
     with _client() as c:
-        r = c.get(url)
+        r = send_with_retry(lambda: c.get(url), what=f"GET {url}", tag="duproprio")
         r.raise_for_status()
         cached.write_text(r.text, encoding="utf-8")
         return r.text

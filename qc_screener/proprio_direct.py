@@ -18,6 +18,7 @@ from typing import Iterator
 
 import httpx
 
+from .http_retry import send_with_retry
 from .models import Listing
 
 USER_AGENT = "qc-screener/0.1 (personal real-estate research)"
@@ -62,7 +63,8 @@ def _fetch_detail(client: httpx.Client, url: str, *, use_cache: bool = True) -> 
     if use_cache and cached.exists():
         return cached.read_text(encoding="utf-8")
     time.sleep(THROTTLE_SECONDS)
-    r = client.get(url, headers={"Accept": "text/html"})
+    r = send_with_retry(lambda: client.get(url, headers={"Accept": "text/html"}),
+                        what=f"GET {url}", tag="propriodirect")
     r.raise_for_status()
     cached.write_text(r.text, encoding="utf-8")
     return r.text
@@ -77,7 +79,8 @@ def _search_page(client: httpx.Client, page_index: int) -> dict:
     }
     if page_index > 0:
         time.sleep(THROTTLE_SECONDS)
-    r = client.post(SEARCH_API, json=body)
+    r = send_with_retry(lambda: client.post(SEARCH_API, json=body),
+                        what=f"page {page_index}", tag="propriodirect")
     r.raise_for_status()
     return r.json()
 

@@ -23,6 +23,7 @@ from typing import Iterator
 import httpx
 from selectolax.parser import HTMLParser
 
+from .http_retry import send_with_retry
 from .models import Listing
 
 USER_AGENT = (
@@ -30,21 +31,6 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
 THROTTLE_SECONDS = 4.0
-# Centris drops connections intermittently mid-crawl (observed 2 nights running:
-# ReadTimeout, then "Server disconnected without sending a response"). A single
-# drop on a search-page fetch used to abort the entire Centris walk. Retry
-# transient network errors with exponential backoff before giving up.
-MAX_RETRIES = 3
-RETRY_BACKOFF_BASE = 2.0  # seconds between attempts: 2, 4 (then raise)
-_TRANSIENT_ERRORS = (
-    httpx.RemoteProtocolError,   # "Server disconnected without sending a response"
-    httpx.ReadTimeout,
-    httpx.ConnectTimeout,
-    httpx.PoolTimeout,
-    httpx.ConnectError,
-    httpx.ReadError,
-    httpx.WriteError,
-)
 # Borne du temps de marche Centris. Quand Centris est degrade/limite (reponses
 # proches du timeout de 30s), un walk complet peut trainer sur des heures et
 # empieter sur le run suivant. Au-dela de ce budget on arrete de paginer et on
@@ -97,28 +83,6 @@ def _client() -> httpx.Client:
     )
 
 
-def _send_with_retry(send, *, what: str):
-    """Execute an httpx request `send()`, retrying transient network drops.
-
-    Returns the response on success; re-raises the last transient error after
-    MAX_RETRIES. Non-transient errors propagate immediately.
-    """
-    last: Exception | None = None
-    for attempt in range(1, MAX_RETRIES + 1):
-        try:
-            return send()
-        except _TRANSIENT_ERRORS as e:
-            last = e
-            if attempt == MAX_RETRIES:
-                break
-            wait = RETRY_BACKOFF_BASE * (2 ** (attempt - 1))
-            print(f"[centris] {what}: {type(e).__name__} "
-                  f"(tentative {attempt}/{MAX_RETRIES}) — retry dans {wait:.0f}s")
-            time.sleep(wait)
-    assert last is not None
-    raise last
-
-
 # Une fiche dont le prix diffère de la vignette live n'est rechargée que si
 # son cache a plus de ~20 h : si l'écart persiste après rechargement (format
 # de prix différent), on ne la recharge pas en boucle chaque nuit.
@@ -149,7 +113,7 @@ def _fetch_html(client: httpx.Client, url: str, *, use_cache: bool = True,
         return cached.read_text(encoding="utf-8")
     if throttle:
         time.sleep(THROTTLE_SECONDS)
-    r = _send_with_retry(lambda: client.get(url), what=f"GET {url}")
+    r = send_with_retry(lambda: client.get(url), what=f"GET {url}", tag="centris")
     r.raise_for_status()
     cached.write_text(r.text, encoding="utf-8")
     return r.text
@@ -186,9 +150,10 @@ def _fetch_search_page(client: httpx.Client, page: int, sort_seed: int) -> str:
         "X-Requested-With": "XMLHttpRequest",
         "Referer": SEARCH_URL,
     }
-    r = _send_with_retry(
+    r = send_with_retry(
         lambda: client.post(INSCRIPTIONS_API, json=payload, headers=headers),
         what=f"page {page}",
+        tag="centris",
     )
     r.raise_for_status()
     data = r.json()
