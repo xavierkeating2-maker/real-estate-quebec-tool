@@ -40,13 +40,14 @@ class LepineCriteria:
     # et le plancher taxes quand connues. Ces defauts ne servent qu'en repli.
     expense_ratio_default: float = 0.40    # 40% des revenus bruts pour <= 6 logements
     vacancy_rate_default: float = 0.05     # 5% inoccupation (repli si ville hors SCHL)
-    # Financement de reference pour le cashflow du screen (profil acheteur reel,
-    # 2026-09): 25% MdF, ~5.0% (realiste plex borrower fort; pas le prime nu),
-    # amortissement 30 ans (dispo a 20%+ MdF). Ajustables ici sans toucher
-    # l'Analyseur (qui a ses propres curseurs).
-    down_payment_ratio: float = 0.25
-    mortgage_rate: float = 0.050
-    amortization_years: int = 30
+    # Financement de reference — SOURCE UNIQUE: cashflow du screen/catalogue,
+    # notifications, defauts des curseurs de l'Analyseur et du CLI analyze-deal.
+    # Profil personnel (2026-10): 20% MdF, 5.5%, amortissement 25 ans. Dans
+    # Streamlit, bouger les curseurs de l'Analyseur recalcule aussi le catalogue
+    # pour la session; changer ici pour rendre le changement permanent.
+    down_payment_ratio: float = 0.20
+    mortgage_rate: float = 0.055
+    amortization_years: int = 25
 
 
 @dataclass(frozen=True)

@@ -13,6 +13,8 @@ from .lepine import compute_metrics, screen
 from .models import Listing
 from rich.panel import Panel
 
+_FIN = LepineCriteria()  # financement de reference (source unique, config.py)
+
 SOURCES = {
     "duproprio": duproprio,
     "propriodirect": proprio_direct,
@@ -528,9 +530,9 @@ def analyze_deal(
         1, min=1,
         help="Rattrapage TAL: l'ecart revenus annonce -> stabilises se realise lineairement sur N ans (1 = immediat).",
     ),
-    down_pct: float = typer.Option(20.0, help="Mise de fonds %"),
-    rate: float = typer.Option(5.5, help="Taux hypothecaire %"),
-    am_years: int = typer.Option(25, help="Amortissement (annees)"),
+    down_pct: float = typer.Option(_FIN.down_payment_ratio * 100, help="Mise de fonds %"),
+    rate: float = typer.Option(_FIN.mortgage_rate * 100, help="Taux hypothecaire %"),
+    am_years: int = typer.Option(_FIN.amortization_years, help="Amortissement (annees)"),
     vtb_pct: float = typer.Option(0.0, help="Balance de vente % du prix d'achat"),
     vtb_rate: float = typer.Option(7.0, help="Taux balance de vente %"),
     appreciation: float = typer.Option(

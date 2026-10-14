@@ -9,6 +9,9 @@ table de sensibilite prix x revenus stabilises.
 from dataclasses import dataclass, field, replace
 
 from . import valuation
+from .config import LepineCriteria
+
+_FIN = LepineCriteria()  # financement de reference (source unique)
 
 
 @dataclass(frozen=True)
@@ -28,9 +31,9 @@ class DealInputs:
     rent_reset_years: int = 1
 
     # Financement
-    down_payment_pct: float = 0.20
-    mortgage_rate: float = 0.055
-    amortization_years: int = 25
+    down_payment_pct: float = _FIN.down_payment_ratio
+    mortgage_rate: float = _FIN.mortgage_rate
+    amortization_years: int = _FIN.amortization_years
 
     # Balance de vente — interets seulement
     vtb_pct: float = 0.0

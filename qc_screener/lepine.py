@@ -1,5 +1,5 @@
 from . import schl
-from .analyzer import estimate_expense_ratio
+from .analyzer import cmhc_premium_rate, estimate_expense_ratio
 from .config import LepineCriteria
 from .models import Listing, Metrics, ScreenVerdict
 from .valuation import estimate_noi
@@ -48,7 +48,9 @@ def compute_metrics(listing: Listing, c: LepineCriteria) -> Metrics:
         m.estimated_noi = round(noi, 0)
         m.cap_rate = round(noi / price, 4)
 
+        # Meme pret que l'Analyseur: prime SCHL ajoutee au pret sous 20% MdF.
         loan = price * (1 - c.down_payment_ratio)
+        loan *= 1 + cmhc_premium_rate(c.down_payment_ratio, units or 0)
         annual_debt = _monthly_mortgage_payment(loan, c.mortgage_rate, c.amortization_years) * 12
         annual_cashflow = noi - annual_debt
         if units:

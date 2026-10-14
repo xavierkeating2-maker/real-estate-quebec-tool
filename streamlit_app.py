@@ -7,6 +7,7 @@ Lit la meme base SQLite que le CLI (`data/screener.db`).
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import sqlite3
 from datetime import datetime, timezone
@@ -60,14 +61,40 @@ def db_mtime() -> str:
 _MAX_RESID_REV_PER_DOOR = 42_000
 
 
-@st.cache_data(ttl=60)
+# Financement de session : les curseurs de l'Analyseur écrivent ces clés, et le
+# catalogue (cashflow, statut Lépine) est recalculé avec. Défauts : config.py.
+_FIN_DEFAULT = LepineCriteria()
+FIN_KEYS = {
+    "fin_down_pct": _FIN_DEFAULT.down_payment_ratio * 100,
+    "fin_rate": _FIN_DEFAULT.mortgage_rate * 100,
+    "fin_am_years": _FIN_DEFAULT.amortization_years,
+}
+for _k, _v in FIN_KEYS.items():
+    # Réassigner à chaque run garde la valeur même quand l'Analyseur n'affiche
+    # pas ses curseurs (Streamlit efface l'état d'un widget non rendu).
+    st.session_state[_k] = st.session_state.get(_k, _v)
+
+
+def session_criteria() -> LepineCriteria:
+    return dataclasses.replace(
+        _FIN_DEFAULT,
+        down_payment_ratio=st.session_state["fin_down_pct"] / 100,
+        mortgage_rate=st.session_state["fin_rate"] / 100,
+        amortization_years=int(st.session_state["fin_am_years"]),
+    )
+
+
 def load_listings() -> pd.DataFrame:
+    return _load_listings(session_criteria())
+
+
+@st.cache_data(ttl=60)
+def _load_listings(crit: LepineCriteria) -> pd.DataFrame:
     conn = get_conn(str(DB_PATH))
     rows = conn.execute(
         "SELECT source, payload, is_active, last_seen_at FROM listings"
     ).fetchall()
     records = []
-    crit = LepineCriteria()
     loc = LocationFilter()
     for source, payload, is_active, last_seen_at in rows:
         try:
@@ -361,6 +388,11 @@ with st.sidebar:
                   help=f"{len(ldf):,} au total (incl. {len(ldf) - n_active:,} retirées "
                        "du marché, conservées pour l'historique de prix).")
         st.metric("Comparables de loyer pour supporter l'analyse", f"{len(rdf):,}")
+        st.caption(
+            f"💰 Financement du cashflow : MdF {st.session_state['fin_down_pct']:.1f} % · "
+            f"{st.session_state['fin_rate']:.2f} % · {int(st.session_state['fin_am_years'])} ans "
+            "— ajustable dans l'onglet Analyseur, s'applique à tous les onglets."
+        )
 
     st.divider()
     st.subheader("📍 Filtre géographique")
@@ -1033,9 +1065,11 @@ with tab_analyse:
 
         st.subheader("Financement")
         f1, f2, f3, f4, f5 = st.columns(5)
-        down_pct = f1.slider("Mise de fonds (%)", 5.0, 50.0, 20.0, step=0.5)
-        rate = f2.slider("Taux hypo (%)", 1.0, 12.0, 5.5, step=0.05)
-        am_years = f3.slider("Amortissement (ans)", 15, 30, 25)
+        # Clés partagées avec le catalogue (voir FIN_KEYS) : bouger ces curseurs
+        # recalcule aussi le cashflow et le statut Lépine des autres onglets.
+        down_pct = f1.slider("Mise de fonds (%)", 5.0, 50.0, step=0.5, key="fin_down_pct")
+        rate = f2.slider("Taux hypo (%)", 1.0, 12.0, step=0.05, key="fin_rate")
+        am_years = f3.slider("Amortissement (ans)", 15, 30, key="fin_am_years")
         vtb_pct = f4.slider("Balance vente (%)", 0.0, 30.0, 0.0, step=1.0)
         vtb_rate = f5.slider("Taux balance (%)", 0.0, 12.0, 7.0, step=0.5)
 
