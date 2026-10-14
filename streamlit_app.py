@@ -22,7 +22,7 @@ from qc_screener.cities import normalize_city
 from qc_screener.config import LepineCriteria, LocationFilter
 from qc_screener.geo import haversine_km
 from qc_screener.lepine import compute_metrics, screen
-from qc_screener.market import default_unit_mix, estimate_market_revenue
+from qc_screener.market import city_centroids, default_unit_mix, estimate_market_revenue
 from qc_screener.models import Listing
 from qc_screener import regions as regions_mod, registre_foncier, schl, twins, valuation
 
@@ -96,6 +96,10 @@ def _load_listings(crit: LepineCriteria) -> pd.DataFrame:
     ).fetchall()
     records = []
     loc = LocationFilter()
+    # Revenu au loyer du marché (même calcul que l'Analyseur : cohorte ville ×
+    # chambres, élargie aux voisines). Mémoïsé par (ville, mix) : ~2 300 combos.
+    centroids = city_centroids(conn)
+    market_memo: dict = {}
     for source, payload, is_active, last_seen_at in rows:
         try:
             L = Listing.model_validate_json(payload)
@@ -132,6 +136,20 @@ def _load_listings(crit: LepineCriteria) -> pd.DataFrame:
         bridge = valuation.noi_bridge(
             L.annual_gross_revenue, L.units, std_taxes, L.declared_expenses
         )
+        market_rev, market_note = None, None
+        if L.units:
+            mix = tuple(default_unit_mix(L.units, L.unit_sizes, L.per_unit_sizes))
+            key = (normalize_city(L.city), mix)
+            if key not in market_memo:
+                market_memo[key] = estimate_market_revenue(
+                    conn, L.city, list(mix), centroids=centroids
+                )
+            market_rev, _, cohort_label = market_memo[key]
+            if market_rev:
+                mix_known = any(
+                    sz and len(sz) == L.units for sz in (L.unit_sizes, L.per_unit_sizes)
+                )
+                market_note = f"{cohort_label} · mix {'annoncé' if mix_known else 'supposé (2 ch)'}"
         rev_per_door = (
             L.annual_gross_revenue / L.units
             if (L.annual_gross_revenue and L.units) else None
@@ -157,6 +175,12 @@ def _load_listings(crit: LepineCriteria) -> pd.DataFrame:
             "municipal_evaluation": L.municipal_evaluation,
             "annual_gross_revenue": L.annual_gross_revenue,
             "mrb": m.mrb,
+            "market_revenue": market_rev,
+            "market_note": market_note,
+            "mrb_market": (
+                round(L.asking_price / market_rev, 2)
+                if (market_rev and L.asking_price) else None
+            ),
             "price_per_door": m.price_per_door,
             "price_to_eval": m.price_to_eval,
             "cf_per_door_month": m.estimated_cashflow_per_door_month,
@@ -370,6 +394,34 @@ def fmt_pct(v) -> str:
     return f"{v:.2%}"
 
 
+# Deux définitions du revenu → deux MRB. « Annoncé » = revenus déclarés par le
+# vendeur (base du screen Lépine); « marché » = loyers de cohorte (Analyseur).
+MRB_DEFS = {"MRB (revenus annoncés)": "mrb", "MRB (loyers du marché)": "mrb_market"}
+MRB_COLUMNS = {
+    "mrb": st.column_config.NumberColumn(
+        "MRB annoncé", format="%.1f",
+        help="Prix / revenus bruts déclarés par le vendeur. Base du screen Lépine.",
+    ),
+    "market_revenue": st.column_config.NumberColumn(
+        "Revenus marché", format="%.0f $",
+        help="Loyers médians de cohorte (ville × chambres, élargie aux villes "
+             "voisines si mince) × 12 — même calcul que l'Analyseur. Le mix vient "
+             "des tailles annoncées, sinon supposé 2 ch par logement.",
+    ),
+    "mrb_market": st.column_config.NumberColumn(
+        "MRB marché", format="%.1f",
+        help="Prix / revenus au loyer du marché. Sous le MRB annoncé = loyers en "
+             "place sous le marché (potentiel de rattrapage); au-dessus = loyers "
+             "en place au-dessus du marché, ou mix supposé trop petit.",
+    ),
+    "market_note": st.column_config.TextColumn(
+        "Cohorte marché",
+        help="Villes des comparables utilisés, et si le mix de chambres vient de "
+             "l'annonce ou est supposé (2 ch par logement).",
+    ),
+}
+
+
 # ─────────────────────────────  Sidebar  ─────────────────────────────
 
 
@@ -570,7 +622,8 @@ with tab_annonces:
     cols = [
         "source", "source_id", "city", "distance_km", "units", "year_built",
         "asking_price", "drop_pct", "municipal_evaluation", "price_to_eval",
-        "annual_gross_revenue", "mrb", "implied_cap", "grounded_cap", "val_vs_price",
+        "annual_gross_revenue", "mrb", "market_revenue", "mrb_market", "market_note",
+        "implied_cap", "grounded_cap", "val_vs_price",
         "cf_per_door_month",
         "taxes_total", "land_share", "date_posted", "status_badge", "situation", "url",
     ]
@@ -588,7 +641,7 @@ with tab_annonces:
             "municipal_evaluation": st.column_config.NumberColumn("Éval", format="%.0f $"),
             "annual_gross_revenue": st.column_config.NumberColumn("Revenus an.", format="%.0f $"),
             "price_to_eval": st.column_config.NumberColumn("Prix/éval", format="%.2f"),
-            "mrb": st.column_config.NumberColumn("MRB", format="%.1f"),
+            **MRB_COLUMNS,
             "implied_cap": st.column_config.NumberColumn(
                 "Cap impl.", format="percent",
                 help="Cap implicite au prix demandé (NOI standardisé / prix). "
@@ -640,7 +693,7 @@ with tab_carte:
     colA, colB, colC = st.columns(3)
     color_by = colA.selectbox(
         "Coloration",
-        ["Prix/éval", "MRB", "Cashflow/porte", "Source", "Passe Lépine"],
+        ["Prix/éval", *MRB_DEFS, "Cashflow/porte", "Source", "Passe Lépine"],
     )
     only_with_eval = colB.checkbox("Seulement avec évaluation", value=False)
     min_units = colC.slider("Min logements", 2, 8, 2)
@@ -656,9 +709,9 @@ with tab_carte:
         plot["color"] = plot["price_to_eval"].clip(upper=2.5)
         color_kwargs = dict(color="color", color_continuous_scale="RdYlGn_r",
                             range_color=(0.7, 2.5))
-    elif color_by == "MRB":
-        plot = plot.dropna(subset=["mrb"])
-        plot["color"] = plot["mrb"].clip(upper=30)
+    elif color_by in MRB_DEFS:
+        plot = plot.dropna(subset=[MRB_DEFS[color_by]])
+        plot["color"] = plot[MRB_DEFS[color_by]].clip(upper=30)
         color_kwargs = dict(color="color", color_continuous_scale="RdYlGn_r",
                             range_color=(5, 25))
     elif color_by == "Cashflow/porte":
@@ -699,6 +752,7 @@ with tab_carte:
                 "asking_price": ":,.0f",
                 "units": True,
                 "mrb": ":.1f",
+                "mrb_market": ":.1f",
                 "price_to_eval": ":.2f",
                 "cf_per_door_month": ":.0f",
                 "url": True,
@@ -736,27 +790,34 @@ with tab_aubaines:
     # On clippe les valeurs aberrantes (eval-placeholder côté vendeur, MRB
     # explose, etc.) pour que le nuage soit lisible — sans toucher au DataFrame
     # sous-jacent. Les vraies aubaines sont dans le coin bas-gauche.
+    mrb_label = st.radio(
+        "Définition du MRB (axe vertical)", list(MRB_DEFS), horizontal=True,
+        key="aubaines_mrb_def",
+    )
+    mrb_col = MRB_DEFS[mrb_label]
     chart = eligibles.copy()
     chart = chart[(chart["price_to_eval"] > 0) & (chart["price_to_eval"] < 5)]
-    if "mrb" in chart.columns:
-        chart = chart[(chart["mrb"].isna()) | (chart["mrb"] < 40)]
+    # Sans revenu (annoncé ou cohorte) → pas de MRB, donc pas de point.
+    n_no_mrb = int(chart[mrb_col].isna().sum())
+    chart = chart[chart[mrb_col] < 40]
 
     x_lo, x_hi = 0.5, 2.5
     y_lo, y_hi = 0, 25
     n_shown = len(chart)
-    n_clipped = len(eligibles) - n_shown
+    n_clipped = len(eligibles) - n_shown - n_no_mrb
 
     fig = px.scatter(
         chart,
         x="price_to_eval",
-        y="mrb",
+        y=mrb_col,
         size="asking_price",
         color="source",
         hover_data={
             "source_id": True, "city": True, "units": True,
-            "asking_price": ":,.0f", "url": True,
+            "asking_price": ":,.0f", "mrb": ":.1f", "mrb_market": ":.1f",
+            "market_note": True, "url": True,
         },
-        title=f"Prix/éval vs MRB — {n_shown} annonces (taille = prix)",
+        title=f"Prix/éval vs {mrb_label} — {n_shown} annonces (taille = prix)",
         range_x=[x_lo, x_hi],
         range_y=[y_lo, y_hi],
     )
@@ -769,25 +830,31 @@ with tab_aubaines:
                   annotation_text="Prix = Éval", annotation_position="top")
     fig.add_hline(y=8.0, line_dash="dot", line_color="gray",
                   annotation_text="MRB 8 (cible Lépine)", annotation_position="right")
-    fig.update_layout(xaxis_title="Prix / Évaluation municipale", yaxis_title="MRB")
+    fig.update_layout(xaxis_title="Prix / Évaluation municipale", yaxis_title=mrb_label)
     st.plotly_chart(fig, use_container_width=True)
     if n_clipped:
         st.caption(
             f"Note: {n_clipped} annonces hors plage (prix/éval > 5 ou MRB > 40) "
             "ont été clippées du nuage — souvent des valeurs placeholder côté vendeur."
         )
+    if n_no_mrb:
+        st.caption(
+            f"{n_no_mrb} annonces sans « {mrb_label} » ne sont pas dans le nuage : "
+            "revenus non déclarés, ou comparables de loyer insuffisants."
+        )
 
     st.subheader(f"Top {n_show}")
     st.dataframe(
         view[["source_id", "city", "units", "asking_price", "municipal_evaluation",
-              "price_to_eval", "mrb", "implied_cap", "grounded_cap", "val_vs_price",
+              "price_to_eval", "mrb", "market_revenue", "mrb_market",
+              "implied_cap", "grounded_cap", "val_vs_price",
               "cf_per_door_month", "url"]],
         column_config={
             "url": st.column_config.LinkColumn("URL"),
             "asking_price": st.column_config.NumberColumn("Prix", format="%.0f $"),
             "municipal_evaluation": st.column_config.NumberColumn("Éval", format="%.0f $"),
             "price_to_eval": st.column_config.NumberColumn("Prix/éval", format="%.2f"),
-            "mrb": st.column_config.NumberColumn("MRB", format="%.1f"),
+            **MRB_COLUMNS,
             "implied_cap": st.column_config.NumberColumn(
                 "Cap impl.", format="percent",
                 help="Cap implicite au prix demandé (NOI standardisé / prix).",

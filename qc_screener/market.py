@@ -107,6 +107,7 @@ def estimate_market_revenue(
     city: str | None,
     unit_mix: list[int],
     min_samples: int = 3,
+    centroids: dict[str, tuple[float, float]] | None = None,
 ) -> tuple[float | None, list[tuple[int, float | None, int]], str | None]:
     """Calcule le revenu brut annuel projete au loyer du marche.
 
@@ -116,6 +117,7 @@ def estimate_market_revenue(
     revenu_annuel_total est None si AU MOINS UN logement n'a pas assez de
     comparables même après élargissement.
     ventilation_par_logt = [(chambres, loyer_mensuel_ou_none, n_echantillons), ...]
+    `centroids` : `city_centroids(conn)` précalculé, pour les appels en lot.
     """
     canon = normalize_city(city)
     breakdown: list[tuple[int, float | None, int]] = []
@@ -127,7 +129,9 @@ def estimate_market_revenue(
         rent, n = estimate_monthly_rent(conn, city, br, min_samples)
         if rent is None and canon:
             if neighbors is None:
-                neighbors = neighbor_cities(canon, city_centroids(conn))
+                neighbors = neighbor_cities(
+                    canon, centroids if centroids is not None else city_centroids(conn)
+                )
             pool = _rents(conn, canon, br)
             for nb in neighbors:
                 if len(pool) >= min_samples:
