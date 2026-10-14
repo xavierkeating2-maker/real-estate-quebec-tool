@@ -206,7 +206,13 @@ def _load_listings(crit: LepineCriteria) -> pd.DataFrame:
             "revenue_basis": L.revenue_basis,
             "deal_flags": L.deal_flags,
             "seller_motivation": L.seller_motivation,
-            "extracted_revenue": (sum(L.per_unit_rents) * 12) if L.per_unit_rents else None,
+            # Loyers LLM utilisés comme revenu seulement s'ils couvrent TOUS les
+            # logements : un loyer cité sur 4 (« le 4 1/2 se loue 1 100 $ »)
+            # donnait 13 200 $/an au lieu des 45 360 $ annoncés.
+            "extracted_revenue": (
+                sum(L.per_unit_rents) * 12
+                if L.per_unit_rents and len(L.per_unit_rents) == L.units else None
+            ),
             "extraction_confidence": L.extraction_confidence,
             "municipal_tax": L.municipal_tax,
             "school_tax": L.school_tax,
@@ -970,7 +976,17 @@ with tab_analyse:
                 with lc1:
                     rents = listing_row.get("per_unit_rents") or []
                     if rents:
-                        st.metric("Revenus extraits", f"{sum(rents)*12:,.0f} $/an")
+                        n_units = listing_row.get("units")
+                        if n_units and len(rents) != n_units:
+                            st.metric(
+                                "Loyers extraits (partiels)",
+                                f"{len(rents)} / {int(n_units)} logements",
+                                help="La description ne cite pas le loyer de chaque "
+                                     "logement : la somme n'est pas un revenu total et "
+                                     "n'est pas utilisée comme revenu par défaut.",
+                            )
+                        else:
+                            st.metric("Revenus extraits", f"{sum(rents)*12:,.0f} $/an")
                         st.write("**Loyers par logement:**", ", ".join(f"{r:,.0f} $" for r in rents))
                     reset = listing_row.get("rent_reset_potential")
                     if reset:
