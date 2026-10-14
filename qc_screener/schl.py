@@ -37,6 +37,16 @@ WDS_URL = "https://www150.statcan.gc.ca/t1/wds/rest/getFullTableDownloadCSV/{tid
 # Nombre d'annees pour calculer un CAGR de croissance de loyer (lisse le pic).
 RENT_CAGR_YEARS = 3
 
+# Croissance des loyers de PROJECTION (5-10 ans). Composer le CAGR 3 ans
+# (2022-2025 : +9 a +12 %/an selon la RMR) sur 10 ans extrapole le choc
+# d'inflation. Meme retrecissement que l'appreciation (registre_foncier) :
+#     projection = POIDS × CAGR_3ans + (1 − POIDS) × ANCRAGE
+# Ancrage tire de cette meme table SCHL (2 ch) : CAGR 30 ans 1995-2025 de
+# 3.1-3.4 %/an (Montreal 3.4, Quebec 3.1, Sherbrooke 3.1, Trois-Rivieres 3.1),
+# 20 ans 2005-2025 de 3.7-4.0 %. 3.5 % ≈ milieu.
+LONG_RUN_RENT_GROWTH = 0.035
+PROJECTION_RECENT_WEIGHT = 0.5
+
 
 def _client() -> httpx.Client:
     return httpx.Client(
@@ -285,6 +295,23 @@ def rent_growth_estimate(city: str | None) -> tuple[float, str] | None:
         latest_year = max(y for y, _ in rates.values())
         return qc_median, f"SCHL mediane QC CAGR {RENT_CAGR_YEARS}a ({latest_year})"
     return None
+
+
+def projection_rent_growth_estimate(city: str | None) -> tuple[float, str]:
+    """(fraction, label) — croissance annuelle des loyers du MARCHE pour une
+    projection multi-annees : CAGR SCHL 3 ans retreci vers LONG_RUN_RENT_GROWTH.
+    Sans signal SCHL, retourne l'ancrage seul."""
+    try:
+        recent = rent_growth_estimate(city)
+    except Exception:
+        recent = None
+    if recent is None:
+        return LONG_RUN_RENT_GROWTH, f"ancrage long terme QC {LONG_RUN_RENT_GROWTH*100:.1f}%"
+    val, label = recent
+    w = PROJECTION_RECENT_WEIGHT
+    return w * val + (1 - w) * LONG_RUN_RENT_GROWTH, (
+        f"{label} × {w:.0%} + long terme {LONG_RUN_RENT_GROWTH*100:.1f}% × {1-w:.0%}"
+    )
 
 
 def vacancy_rate_estimate(city: str | None) -> tuple[float, str] | None:

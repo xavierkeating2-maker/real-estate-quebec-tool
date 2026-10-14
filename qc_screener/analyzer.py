@@ -13,6 +13,24 @@ from .config import LepineCriteria
 
 _FIN = LepineCriteria()  # financement de reference (source unique)
 
+# Taux de base TAL 2026 (moyenne IPC 3 ans, nouvelle methode en vigueur le
+# 2026-01-01). Hausse annuelle des baux en place si le locataire refuse et que
+# le TAL fixe le loyer; les ajustements taxes/assurances/travaux s'y ajoutent
+# seulement quand ces charges montent plus vite que ce taux — ignores ici
+# (la projection fait croitre les depenses a ~2 %). A mettre a jour chaque annee.
+TAL_BASE_RATE = 0.031
+# Part du parc relouee chaque annee (roulement). Ordre de grandeur des taux de
+# roulement SCHL des RMR quebecoises ces dernieres annees (~10-15 %, en baisse
+# avec le marche serre) — valeur de memoire, a valider contre l'Enquete sur
+# les logements locatifs. 12 % ≈ 1 logement sur 8 par an.
+DEFAULT_TURNOVER_RATE = 0.12
+# Immeubles de 5 ans ou moins : pas de fixation TAL (si mentionne au bail).
+TAL_EXEMPT_MAX_AGE = 5
+
+
+def is_tal_exempt(year_built: int | None, current_year: int) -> bool:
+    return year_built is not None and current_year - year_built <= TAL_EXEMPT_MAX_AGE
+
 
 @dataclass(frozen=True)
 class DealInputs:
@@ -24,11 +42,14 @@ class DealInputs:
     expense_ratio: float = 0.40
     vacancy_rate: float = 0.05
 
-    # Rattrapage des loyers (TAL) : les locataires en place gardent leur bail —
-    # l'ecart entre revenus actuels et stabilises ne se realise qu'au roulement.
-    # Annee y realise min(1, y / rent_reset_years) de l'ecart. 1 = immediat.
+    # Loyers en place vs marche (TAL) : un locataire en place ne voit son loyer
+    # monter qu'au taux TAL (`in_place_rent_growth`); un logement ne rejoint le
+    # loyer du marche qu'au roulement (`turnover_rate` du parc par an), puis
+    # redevient un bail en place. Voir `_revenue`.
     in_place_revenue: float | None = None  # revenus actuels (annonce); ignore si >= stabilises
-    rent_reset_years: int = 1
+    turnover_rate: float = DEFAULT_TURNOVER_RATE
+    in_place_rent_growth: float = TAL_BASE_RATE
+    tal_exempt: bool = False   # immeuble de 5 ans ou moins : pas de fixation TAL
 
     # Financement
     down_payment_pct: float = _FIN.down_payment_ratio
@@ -44,7 +65,7 @@ class DealInputs:
     other_closing_pct: float = 0.012     # notaire, inspection, etc. (taxe de bienvenue calculee a part)
 
     # Croissance
-    annual_rent_growth: float = 0.025
+    annual_rent_growth: float = 0.025    # loyers du MARCHE (logements reloues)
     annual_expense_growth: float = 0.02
     annual_appreciation: float = 0.025
 
@@ -216,21 +237,37 @@ def irr(cashflows: list[float], guess: float = 0.10) -> float | None:
 
 
 def _revenue(d: DealInputs, year: int) -> float:
-    """Revenus bruts de l'annee : en place → stabilises, rampe lineaire sur
-    `rent_reset_years` (les deux croissent au meme taux de croissance)."""
-    target = d.gross_annual_revenue
+    """Revenus bruts de l'annee `year` (1 = premiere annee).
+
+    Modele de roulement : chaque annee une part `turnover_rate` du parc est
+    relouee au loyer du marche; le reste garde son bail et monte au taux TAL.
+
+        M_y = stabilises × (1 + croissance marche)^(y−1)     loyer du marche
+        R_1 = en_place + t × (M_1 − en_place)
+        R_y = (1 − t) × R_{y−1} × (1 + croissance TAL) + t × M_y
+
+    Sans revenus en place distincts, tout le parc part au loyer stabilise mais
+    ses baux en place restent bornes par le TAL. t = 1 → tout au marche chaque
+    annee (ancien comportement). Immeuble exempte (≤ 5 ans) → les baux en place
+    suivent le marche."""
+    t = min(1.0, max(0.0, d.turnover_rate))
+    g_mkt = d.annual_rent_growth
+    g_in = g_mkt if d.tal_exempt else d.in_place_rent_growth
+    start = d.gross_annual_revenue
     # Hausse seulement : des revenus stabilises *sous* l'annonce ne sont pas
-    # un rattrapage (ce sont des donnees en desaccord) — pas de rampe.
-    if (d.in_place_revenue is not None and d.rent_reset_years > 1
-            and d.gross_annual_revenue > d.in_place_revenue):
-        realized = min(1.0, year / d.rent_reset_years)
-        target = d.in_place_revenue + realized * (d.gross_annual_revenue - d.in_place_revenue)
-    return target * (1 + d.annual_rent_growth) ** (year - 1)
+    # un rattrapage (ce sont des donnees en desaccord) — pas d'ecart a combler.
+    if d.in_place_revenue is not None and d.gross_annual_revenue > d.in_place_revenue:
+        start = d.in_place_revenue
+    rev = start + t * (d.gross_annual_revenue - start)
+    for y in range(2, year + 1):
+        market = d.gross_annual_revenue * (1 + g_mkt) ** (y - 1)
+        rev = (1 - t) * rev * (1 + g_in) + t * market
+    return rev
 
 
 def stabilized_noi(d: DealInputs) -> float:
-    """NOI stabilise (annee de reference, sans croissance ni rampe) — celui de
-    la Valorisation. == NOI annee 1 quand rent_reset_years == 1."""
+    """NOI stabilise (annee de reference, sans croissance ni roulement) — celui
+    de la Valorisation. == NOI annee 1 quand turnover_rate == 1."""
     return valuation.estimate_noi(
         d.gross_annual_revenue, d.vacancy_rate, d.expense_ratio,
         d.known_taxes, d.annual_expenses,
@@ -336,7 +373,7 @@ def sensitivity(d: DealInputs, prices: list[float], revenues: list[float]) -> li
     for p in prices:
         row = []
         for r in revenues:
-            # replace() garde TOUS les autres champs (taxes connues, rampe…) :
+            # replace() garde TOUS les autres champs (taxes connues, roulement…) :
             # la cellule centrale == la projection principale.
             d2 = replace(d, purchase_price=p, gross_annual_revenue=r)
             a = analyze(d2, horizon=5)

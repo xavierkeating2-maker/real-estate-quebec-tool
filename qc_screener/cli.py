@@ -6,7 +6,10 @@ from rich.console import Console
 from rich.table import Table
 
 from . import centris, duproprio, kijiji, llm_extract, logisquebec, market, notify as notify_mod, proprio_direct, registre_foncier, regions as regions_mod, schl, storage, twins, valuation
-from .analyzer import DealInputs, analyze, estimate_expense_ratio
+from .analyzer import (
+    DEFAULT_TURNOVER_RATE, TAL_BASE_RATE, DealInputs, analyze, estimate_expense_ratio,
+    is_tal_exempt,
+)
 from .config import LepineCriteria, LocationFilter, NotifyConfig
 from .geo import haversine_km
 from .lepine import compute_metrics, screen
@@ -526,9 +529,13 @@ def analyze_deal(
     no_market: bool = typer.Option(False, help="Desactive l'estimation par cohortes de loyer"),
     expenses: float = typer.Option(0.0, help="Depenses annuelles (defaut: 40% des revenus)"),
     capex: float = typer.Option(0.0, help="Renos initiales avant stabilisation"),
-    rent_reset_years: int = typer.Option(
-        1, min=1,
-        help="Rattrapage TAL: l'ecart revenus annonce -> stabilises se realise lineairement sur N ans (1 = immediat).",
+    turnover: float = typer.Option(
+        DEFAULT_TURNOVER_RATE * 100, min=0, max=100,
+        help="Roulement des locataires %/an: part du parc relouee au loyer du marche chaque annee (100 = tout au marche des l'an 1).",
+    ),
+    tal_growth: float = typer.Option(
+        TAL_BASE_RATE * 100,
+        help="Hausse annuelle des baux en place % (taux de base TAL). Ignoree si immeuble de 5 ans ou moins.",
     ),
     down_pct: float = typer.Option(_FIN.down_payment_ratio * 100, help="Mise de fonds %"),
     rate: float = typer.Option(_FIN.mortgage_rate * 100, help="Taux hypothecaire %"),
@@ -545,7 +552,7 @@ def analyze_deal(
     ),
     rent_growth: float = typer.Option(
         -1.0,
-        help="Croissance annuelle des loyers %. -1 = auto (SCHL CAGR 3a), sinon override.",
+        help="Croissance annuelle des loyers du MARCHE % (logements reloues). -1 = auto (SCHL CAGR 3a retreci vers le long terme), sinon override.",
     ),
     expense_ratio: float = typer.Option(
         -1.0,
@@ -629,20 +636,12 @@ def analyze_deal(
         else:
             vacancy_frac = 0.05
 
-    # Croissance des loyers (SCHL CAGR 3a) — override si l'utilisateur en fournit un.
-    rent_growth_source = "defaut 2.5%"
+    # Croissance des loyers du marche (SCHL CAGR 3a retreci) — override CLI si fourni.
     if rent_growth >= 0:
         rent_growth_frac = rent_growth / 100
         rent_growth_source = f"override CLI ({rent_growth:.1f}%)"
     else:
-        try:
-            g = schl.rent_growth_estimate(listing.city)
-        except Exception:
-            g = None
-        if g is not None:
-            rent_growth_frac, rent_growth_source = g
-        else:
-            rent_growth_frac = 0.025
+        rent_growth_frac, rent_growth_source = schl.projection_rent_growth_estimate(listing.city)
 
     # Ratio depenses/revenus (Lepine tiere + ajustement age) — override CLI si fourni.
     if expense_ratio >= 0:
@@ -674,7 +673,9 @@ def analyze_deal(
             if stabilized_revenue and listing.annual_gross_revenue
             and stabilized_revenue > listing.annual_gross_revenue else None
         ),
-        rent_reset_years=rent_reset_years,
+        turnover_rate=turnover / 100,
+        in_place_rent_growth=tal_growth / 100,
+        tal_exempt=is_tal_exempt(listing.year_built, datetime.now().year),
     )
     if inputs.purchase_price <= 0 or inputs.gross_annual_revenue <= 0:
         console.print("[red]Prix d'achat et revenus stabilises requis.[/red]")
@@ -707,11 +708,13 @@ def analyze_deal(
         + (f"  |  BdV {vtb_pct:.0f}% @ {vtb_rate:.2f}%" if vtb_pct > 0 else "")
         + f"\nApreciation:     {appreciation_frac*100:>+5.2f} %/an  [dim]({appreciation_source})[/dim]"
         + f"\nVacance:         {vacancy_frac*100:>+5.2f} %/an  [dim]({vacancy_source})[/dim]"
-        + f"\nLoyer +/an:      {rent_growth_frac*100:>+5.2f} %/an  [dim]({rent_growth_source})[/dim]"
+        + f"\nLoyer marche:    {rent_growth_frac*100:>+5.2f} %/an  [dim]({rent_growth_source})[/dim]"
+        + (f"\nBaux en place:   {rent_growth_frac*100:>+5.2f} %/an  [dim](immeuble <= 5 ans: exempte de la fixation TAL)[/dim]"
+           if inputs.tal_exempt else
+           f"\nBaux en place:   {inputs.in_place_rent_growth*100:>+5.2f} %/an  [dim](taux de base TAL)[/dim]")
+        + f"\nRoulement:       {inputs.turnover_rate*100:>5.1f} %/an  [dim](logements reloues au marche"
+        + (f"; annonce {inputs.in_place_revenue:,.0f} $ -> marche)[/dim]" if inputs.in_place_revenue else ")[/dim]")
         + f"\nDep./Revenus:    {expense_ratio_frac*100:>+5.2f} %    [dim]({expense_ratio_source})[/dim]"
-        + (f"\nRattrapage TAL:  {inputs.rent_reset_years} ans  [dim](annonce "
-           f"{inputs.in_place_revenue:,.0f} $ -> stabilise lineairement)[/dim]"
-           if inputs.in_place_revenue and inputs.rent_reset_years > 1 else "")
     )
     console.print(Panel(header, title="Hypotheses", border_style="cyan"))
 

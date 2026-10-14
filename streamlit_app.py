@@ -17,7 +17,10 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from qc_screener.analyzer import DealInputs, analyze, sensitivity, estimate_expense_ratio, stabilized_noi
+from qc_screener.analyzer import (
+    DEFAULT_TURNOVER_RATE, TAL_BASE_RATE, DealInputs, analyze, estimate_expense_ratio,
+    is_tal_exempt, sensitivity, stabilized_noi,
+)
 from qc_screener.cities import normalize_city
 from qc_screener.config import LepineCriteria, LocationFilter
 from qc_screener.geo import haversine_km
@@ -1162,12 +1165,9 @@ with tab_analyse:
         vac_default = vac_lookup[0] if vac_lookup else 0.05
         vac_source = vac_lookup[1] if vac_lookup else "défaut 5%"
 
-        try:
-            rg_lookup = schl.rent_growth_estimate(listing_city)
-        except Exception:
-            rg_lookup = None
-        rg_default = rg_lookup[0] if rg_lookup else 0.025
-        rg_source = rg_lookup[1] if rg_lookup else "défaut 2.5%"
+        # Loyers du marché (logements reloués) : CAGR SCHL 3 ans rétréci vers le
+        # long terme. Les baux en place, eux, montent au taux TAL.
+        rg_default, rg_source = schl.projection_rent_growth_estimate(listing_city)
 
         yb = int(listing_row["year_built"]) if pd.notna(listing_row.get("year_built")) else None
         exp_default, exp_source = estimate_expense_ratio(units, yb)
@@ -1194,8 +1194,10 @@ with tab_analyse:
             hp2.caption(f"📊 {vac_source}")
             hp3, hp4 = st.columns(2)
             rg_slider = hp3.slider(
-                "Croissance loyers (%/an)", 0.0, 15.0, float(rg_default * 100), step=0.1,
-                key=f"rg_{k}", help=f"Défaut: {rg_source}",
+                "Croissance loyers du marché (%/an)", 0.0, 15.0, float(rg_default * 100),
+                step=0.1, key=f"rg_{k}",
+                help=f"Défaut: {rg_source}. S'applique aux logements reloués "
+                     "(roulement); les baux en place montent au taux TAL.",
             )
             hp3.caption(f"📊 {rg_source}")
             exp_slider = hp4.slider(
@@ -1203,28 +1205,44 @@ with tab_analyse:
                 key=f"exp_{k}", help=f"Défaut: {exp_source}",
             )
             hp4.caption(f"📊 {exp_source}")
-            # Rattrapage TAL : n'a d'effet que si les revenus stabilisés
-            # dépassent les revenus en place (annonce) — hausse seulement.
+
+            # Baux en place (TAL) vs loyers du marché au roulement.
+            tal_exempt = is_tal_exempt(yb, datetime.now().year)
+            hp5, hp6 = st.columns(2)
+            tal_slider = hp5.slider(
+                "Hausse des baux en place (%/an)", 0.0, 10.0, TAL_BASE_RATE * 100,
+                step=0.1, key=f"tal_{k}", disabled=tal_exempt,
+                help="Taux de base TAL 2026 (IPC moyen 3 ans). Un locataire qui refuse "
+                     "une hausse plus forte la fait fixer par le TAL; les ajustements "
+                     "taxes/assurances/travaux majeurs ne sont pas modélisés.",
+            )
+            hp5.caption(
+                f"🆕 Immeuble de {datetime.now().year - yb} an(s) : exempté de la fixation "
+                "TAL (si inscrit au bail) — les baux en place suivent le marché."
+                if tal_exempt else
+                f"📊 Taux de base TAL 2026 : {TAL_BASE_RATE*100:.1f} %"
+            )
+            turnover_slider = hp6.slider(
+                "Roulement des locataires (%/an)", 0, 100, int(DEFAULT_TURNOVER_RATE * 100),
+                step=1, key=f"turnover_{k}",
+                help="Part des logements reloués chaque année, au loyer du marché. "
+                     "100 % = tout au marché dès l'an 1 (ancien calcul).",
+            )
+            # Revenus en place : seulement si les stabilisés dépassent l'annonce
+            # (hausse seulement) — sinon le parc part au loyer stabilisé.
             in_place_rev = (
                 float(listed_rev_val)
                 if listed_rev_val and float(stabilized_revenue) > float(listed_rev_val)
                 else None
             )
-            if in_place_rev:
-                reset_years = st.slider(
-                    "Rattrapage des loyers (ans)", 1, 10, 1, key=f"reset_{k}",
-                    help="TAL : les baux en place ne se réajustent qu'au roulement. "
-                         "1 = revenus stabilisés dès l'an 1; N = l'écart en place → "
-                         "stabilisé se réalise linéairement sur N ans.",
-                )
-                st.caption(
-                    f"📊 En place {fmt_money(in_place_rev)}/an → stabilisé "
-                    f"{fmt_money(stabilized_revenue)}/an "
-                    f"({(stabilized_revenue / in_place_rev - 1) * 100:+.0f} %). "
-                    "Roulement typique d'un plex : 3-5 ans pour l'essentiel des logements."
-                )
-            else:
-                reset_years = 1
+            hp6.caption(
+                f"📊 En place {fmt_money(in_place_rev)}/an → marché "
+                f"{fmt_money(stabilized_revenue)}/an "
+                f"({(stabilized_revenue / in_place_rev - 1) * 100:+.0f} %) : l'écart se "
+                "comble au fil du roulement."
+                if in_place_rev else
+                "📊 Défaut ≈ taux de roulement SCHL récents au Québec (à valider)."
+            )
 
         appr_frac = appr_slider / 100
         vac_frac = vac_slider / 100
@@ -1265,7 +1283,9 @@ with tab_analyse:
                 annual_rent_growth=rg_frac,
                 expense_ratio=exp_frac,
                 in_place_revenue=in_place_rev,
-                rent_reset_years=int(reset_years),
+                turnover_rate=turnover_slider / 100,
+                in_place_rent_growth=tal_slider / 100,
+                tal_exempt=tal_exempt,
             )
             if known_taxes:
                 st.caption(
