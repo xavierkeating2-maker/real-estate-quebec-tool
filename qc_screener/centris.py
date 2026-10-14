@@ -23,6 +23,7 @@ from typing import Iterator
 import httpx
 from selectolax.parser import HTMLParser
 
+from .detail_cache import TtlRefresher, cache_age_h
 from .http_retry import send_with_retry
 from .models import Listing
 
@@ -92,12 +93,6 @@ STALE_REFETCH_MIN_AGE_H = 20.0
 # rattrapage initial (~15 % des fiches périmées) n'épuise le budget de temps.
 STALE_REFETCH_MAX_PER_RUN = 250
 
-
-def _cache_age_h(path: Path) -> float:
-    try:
-        return (time.time() - path.stat().st_mtime) / 3600
-    except OSError:
-        return float("inf")
 
 
 def _cache_path(url: str) -> Path:
@@ -451,6 +446,7 @@ def crawl_listings(
         return bool(time_budget_s) and (time.monotonic() - start) > time_budget_s
 
     refetched = 0
+    ttl = TtlRefresher("centris")
     with _client() as c:
         sort_seed, total = _prime_session(c)
         for page in range(1, max_pages + 1):
@@ -474,7 +470,9 @@ def crawl_listings(
                     return
                 full = BASE + path
                 try:
-                    html_text = _fetch_html(c, full)
+                    html_text = _fetch_html(
+                        c, full, use_cache=not ttl.due(_cache_path(full))
+                    )
                 except Exception as e:
                     print(f"[centris] echec detail {full}: {e}")
                     continue
@@ -482,7 +480,7 @@ def crawl_listings(
                     listing = parse_detail(path, html_text)
                     card_price = card_prices.get(path)
                     if card_price and listing.asking_price != card_price:
-                        if (_cache_age_h(_cache_path(full)) > STALE_REFETCH_MIN_AGE_H
+                        if (cache_age_h(_cache_path(full)) > STALE_REFETCH_MIN_AGE_H
                                 and refetched < STALE_REFETCH_MAX_PER_RUN):
                             refetched += 1
                             # Vignette (live) ≠ fiche en cache ⇒ fiche périmée.

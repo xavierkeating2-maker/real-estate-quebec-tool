@@ -8,17 +8,6 @@ Each entry: a *filed date* (when the idea came up) and, if pursued, a *done date
 
 ## 🔲 To do
 
-### HTTP-layer retry/backoff for transient timeouts *(filed 2026-08-15, Centris done 2026-08-17)*
-
-Transient network drops kept losing work: the 2026-08-15 nightly died mid-crawl on a `ReadTimeout` and skipped ~292 extractions with `Connection error` (Mac asleep); the 2026-08-17 nightly aborted the whole Centris walk on "Server disconnected without sending a response". **Centris retry shipped** (commit `36e3d74`): `_send_with_retry()` wraps both Centris fetches (3 attempts, 2s/4s backoff, transient httpx errors only). Validated on the 2026-08-17 full backfill — 3 `RemoteProtocolError` drops, all recovered, crawl completed (4,005 active).
-
-**Still deferred (no evidence they need it):** DuProprio, ProprioDirect, and `llm_extract` have no retry. They've crawled/extracted cleanly every night — the per-source and per-listing guards already contain their blips, and the launchd job catches up on wake. Add retry there only if one starts failing repeatedly.
-
-### Detail-page cache never refreshes → stale descriptions/taxes *(filed 2026-10-12, price part done 2026-10-12)*
-
-All three crawlers (`centris._fetch_html`, `duproprio.fetch`, `proprio_direct._fetch_detail`) reuse the cached detail HTML **forever**; only search pages are live, and `fetched_at` is reset on every re-parse so the staleness is invisible. Evidence: in ~3.5 months `price_history` recorded **0** DuProprio and **6** Centris price changes (PD: 70 — it re-reads something live). Found on 733834: the July cache said 750k / rents 1000+1300; the live page said **730k** / 1425+2400, new taxes, and an evaluation row the cache didn't have. So `price-drops`, the Δ prix 30j column and price-drop notifications are mostly blind. Fix: a TTL on detail caches (re-fetch when cache older than N days, spread so ~1/N of listings refresh per night) — trade-off is nightly crawl duration + request volume (≈ 5,800/N extra detail fetches per night at the per-source throttle). Needs a decision on N. Cheaper alternative for prices only: read the asking price from the live search-result cards.
-**Price part done (2026-10-12):** Centris and DuProprio now read the price from the live search cards (Centris `itemprop="price"`, DuProprio `__item-description__price`); the card wins over the cached page, and a mismatch triggers a re-fetch of that detail page (cache > 20 h old, max 250/source/night), which also refreshes its description/taxes. ProprioDirect already priced from its live API. Live sample: 10/62 listings (16%) had a price change we'd never recorded (e.g. Centris 20186928 2.995M → 2.695M). First nights clear the backlog (~900-1,100 re-fetches, capped). Also found: DuProprio **search pages** were cached too, so **no new DuProprio listing was discovered in Aug-Sep**; the Oct 11 cache-prune accidentally fixed it by deleting them as orphans; now explicitly live. **Still open:** listings whose price doesn't change keep their stale detail page indefinitely (description edits, new taxes, evaluation rows); needs the TTL above if it matters.
-
 ### Enable prompt caching on the LLM extractor *(filed 2026-09-21)*
 
 Measured 2026-09-21: extraction costs **~$0.00274/call** on Haiku 4.5, and **prompt caching is not working** — every call shows `cache_read=0`/`cache_write=0`, paying the full ~1,990-token system prompt each time. Cause: **Haiku's minimum cacheable prefix is 2,048 tokens** and our system prompt (`llm_extract.SYSTEM_PROMPT`) is just under it (~1,990). If it cached, per-call drops to ~$0.0011 (~60% off) → recurring ~$1-2/mo instead of ~$2-4/mo. **Do NOT just pad the prompt now** — any prompt edit bumps `SYSTEM_PROMPT_VERSION`, invalidating the ~4,700 already-paid extractions (~$17) and re-charging them all. Only worth doing bundled with a *deliberate* prompt revision we're already paying to re-run: at that point, push the prompt over 2,048 tokens AND add `cache_control` so the batch benefits. Until then, the `--limit 400` nightly guard caps runaway spend. (Also verify the cache_control is actually structured right once over the threshold — `usage.cache_read_input_tokens` should be >0 on calls 2+.)
@@ -63,6 +52,18 @@ Measured 2026-09-21: extraction costs **~$0.00274/call** on Haiku 4.5, and **pro
 ---
 
 ## ✅ Done
+
+### 2026-10-13
+
+- **Detail-page cache TTL** *(filed 2026-10-12, price part done 2026-10-12, done 2026-10-13)*
+  Detail pages were reused forever, so descriptions, taxes, rents and evaluation rows stayed frozen from the first crawl (the price part was already covered by live search cards). New `qc_screener/detail_cache.py`: a cached page older than **30 days** (`DETAIL_TTL_DAYS`) is re-fetched, capped at **150 per source per night** (`DETAIL_TTL_MAX_PER_RUN`), applied in all three crawlers. Steady state ≈ 1/30 of the stock per night (Centris ≈ 133, ≈ 10 min at the 4 s throttle). Backlog at ship time: 4,937 Centris + 452 DuProprio pages older than 30 days, about a month to drain. A changed description gets a new LLM cache key, so it is re-extracted inside the existing `extract --limit 400` budget.
+
+- **HTTP retry for DuProprio and ProprioDirect** *(filed 2026-08-15, Centris done 2026-08-17, done 2026-10-13)*
+  The 2026-10-13 nightly lost both sources to a single dropped connection (DuProprio: ReadTimeout on its first, now always-live, search page → 0 listings; ProprioDirect: died after 120). Centris's retry moved to `qc_screener/http_retry.py` and now wraps every fetch of all three crawlers. The LLM extractor needs nothing: the Anthropic SDK retries by itself. Root cause that night was sleep fragmentation (02:55 wake, asleep again at 02:56, job started at a 03:12 DarkWake). See RUNBOOK and the power-conditions note.
+
+- **Financing: one source of truth** *(done 2026-10-13)* — `LepineCriteria` financing = the Analyseur's (20% / 5.5% / 25 yrs), feeding the catalog, notifications, `DealInputs` and the `analyze-deal` CLI. In Streamlit the Analyseur sliders drive every tab for the session; the catalog loan adds the CMHC premium below 20% down. In-radius passers 52 → 34.
+
+- **MRB annoncé vs MRB marché** *(done 2026-10-13)* — every listing gets the Analyseur's market-rent revenue (memoized per city × mix, ~0.6 s for the catalog). Annonces and Aubaines show both MRBs plus the comps cohort; the Aubaines Prix/éval chart and the Carte colouring can switch between them.
 
 ### 2026-10-12
 

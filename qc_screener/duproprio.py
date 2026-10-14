@@ -16,6 +16,7 @@ from pathlib import Path
 import httpx
 from selectolax.parser import HTMLParser
 
+from .detail_cache import TtlRefresher, cache_age_h
 from .http_retry import send_with_retry
 from .models import Listing
 
@@ -44,12 +45,6 @@ STALE_REFETCH_MIN_AGE_H = 20.0
 # rattrapage initial (~15 % des fiches périmées) n'épuise le budget de temps.
 STALE_REFETCH_MAX_PER_RUN = 250
 
-
-def _cache_age_h(path: Path) -> float:
-    try:
-        return (time.time() - path.stat().st_mtime) / 3600
-    except OSError:
-        return float("inf")
 
 
 def _cache_path(url: str) -> Path:
@@ -334,11 +329,12 @@ def fetch_listing(url: str) -> Listing:
 def crawl_listings(max_pages: int = 1, region: str | None = None):
     """Iterateur de Listing — interface uniforme pour la commande `crawl`."""
     refetched = 0
+    ttl = TtlRefresher("duproprio")
     for url, card_price in search_listings(max_pages=max_pages, region=region):
         try:
-            listing = fetch_listing(url)
+            listing = parse_listing(url, fetch(url, use_cache=not ttl.due(_cache_path(url))))
             if card_price and listing.asking_price != card_price:
-                if (_cache_age_h(_cache_path(url)) > STALE_REFETCH_MIN_AGE_H
+                if (cache_age_h(_cache_path(url)) > STALE_REFETCH_MIN_AGE_H
                         and refetched < STALE_REFETCH_MAX_PER_RUN):
                     refetched += 1
                     # Prix de la carte (live) ≠ fiche en cache ⇒ fiche périmée :

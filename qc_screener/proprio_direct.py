@@ -18,6 +18,7 @@ from typing import Iterator
 
 import httpx
 
+from .detail_cache import TtlRefresher
 from .http_retry import send_with_retry
 from .models import Listing
 
@@ -264,6 +265,7 @@ def crawl_listings(max_pages: int = 1, region: str | None = None) -> Iterator[Li
     `region` n'est pas appliquee actuellement (l'API utilise geoCode/geoType
     qu'on n'a pas exposes pour cette V1).
     """
+    ttl = TtlRefresher("propriodirect")
     with _client() as c:
         for page in range(max_pages):
             payload = _search_page(c, page)
@@ -273,7 +275,7 @@ def crawl_listings(max_pages: int = 1, region: str | None = None) -> Iterator[Li
                     continue
                 url = BASE + slug if slug.startswith("/") else slug
                 try:
-                    html = _fetch_detail(c, url)
+                    html = _fetch_detail(c, url, use_cache=not ttl.due(_cache_path(url)))
                 except Exception:
                     html = None
                 yield _build_listing(entry, html)

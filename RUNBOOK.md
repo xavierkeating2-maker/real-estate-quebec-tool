@@ -52,7 +52,7 @@ cd ~/projects/real-estate-quebec-tool
 .venv/bin/streamlit run streamlit_app.py                  # browser opens at http://localhost:8501
 ```
 
-Catches new listings surfacing at the top of each portal. Does NOT catch price changes on already-cached listings (see §6 to bust) and does NOT produce a reliable pruning signal (§2 is required for that).
+Catches new listings surfacing at the top of each portal. Prices come from the live search cards, and cached detail pages refresh on a 30-day TTL (see §6). Does NOT produce a reliable pruning signal (§2 is required for that).
 
 ---
 
@@ -276,7 +276,7 @@ export ANTHROPIC_API_KEY=sk-ant-...                                  # set once 
 
 ## 6. Cache management
 
-Caches are URL-hashed files under `data/cache/<source>/`. **No TTL** — they persist until explicitly removed. This means a `crawl` re-uses the cached HTML instead of re-fetching, so **price changes on already-seen listings are invisible until you bust the cache.**
+Caches are URL-hashed files under `data/cache/<source>/`. Search pages are always fetched live; the asking price is taken from the live search card, and a card/detail price mismatch re-fetches that detail page (max 250/source/night). Detail pages also have a **30-day TTL** (`qc_screener/detail_cache.py`): an older page is re-fetched, capped at **150/source/night**, so about 1/30 of the stock refreshes each night. Bust the cache manually only to force everything at once.
 
 Nuking cache files does NOT touch the SQLite DB. The next crawl re-parses the fresh HTML and upserts back into `listings` (preserving `notified_at` per §5 of storage.py).
 
