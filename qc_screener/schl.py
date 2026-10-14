@@ -322,6 +322,9 @@ def projection_rent_growth_estimate(city: str | None) -> tuple[float, str]:
 # StatCan/WDS : instantane a remettre a jour chaque annee avec le rapport.
 TURNOVER_SOURCE_YEAR = 2025
 TURNOVER_QC = 0.104   # Québec 10 000+ (tableau 1.0, appartements), 2024 : 11.6 %
+# Inoccupation Québec 10 000+ (meme tableau 1.0, oct. 2025; 2024 : 1.8 %) —
+# repli de `vacancy_rate_estimate` pour les villes sans taux propre.
+VACANCY_QC = 0.027
 TURNOVER_RATES = {
     "montreal": 0.094, "quebec": 0.130, "sherbrooke": 0.120,
     "trois-rivieres": 0.102, "saguenay": 0.124, "drummondville": 0.109,
@@ -382,7 +385,7 @@ def vacancy_rate_estimate(city: str | None) -> tuple[float, str] | None:
         for ck, (year, val) in rates.items():
             if ck in key or key in ck:
                 return val / 100.0, f"SCHL {ck.title()} {year} (~{city})"
-    if qc_avg is not None:
-        latest_year = max(y for y, _ in rates.values())
-        return qc_avg / 100.0, f"SCHL moyenne QC {latest_year}"
-    return None
+    # Repli provincial : le taux SCHL pondere Québec 10 000+, pas `qc_avg`
+    # (moyenne NON ponderee de ~40 centres, tiree vers 1.7 % par les petites
+    # villes a ~0-1 % alors que la SCHL publie 2.7 % pour 2025).
+    return VACANCY_QC, f"SCHL Québec 10 000+ {TURNOVER_SOURCE_YEAR}"
