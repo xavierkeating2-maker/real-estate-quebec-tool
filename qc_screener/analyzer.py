@@ -78,8 +78,8 @@ class DealSnapshot:
     effective_revenue: float
     expenses: float
     noi: float
-    cap_rate: float
-    mrb: float
+    cap_rate: float      # NOI / prix d'achat (rendement sur cout) — comme le catalogue
+    mrb: float           # prix d'achat / revenus bruts de l'annee
     annual_cashflow: float
     cashflow_per_door_month: float
     property_value: float
@@ -294,7 +294,9 @@ def _snapshot(d: DealInputs, year: int, mortgage_principal: float,
         effective_revenue=effective,
         expenses=expenses,
         noi=noi,
-        cap_rate=noi / value if value else 0.0,
+        # Sur le PRIX D'ACHAT, pas la valeur appreciee : sinon le TGA an 1
+        # (NOI / prix × (1 + appreciation)) ne concorde pas avec le catalogue.
+        cap_rate=noi / d.purchase_price if d.purchase_price else 0.0,
         mrb=d.purchase_price / revenue if revenue else 0.0,
         annual_cashflow=annual_cf,
         cashflow_per_door_month=annual_cf / d.units / 12 if d.units else 0.0,

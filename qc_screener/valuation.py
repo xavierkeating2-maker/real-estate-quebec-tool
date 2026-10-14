@@ -232,7 +232,7 @@ def percentile_rank(value: float, population: list[float]) -> float | None:
 # NE remplace PAS `estimate_noi` : le screen, les notifications et l'Analyseur
 # gardent le NOI standardisé. Ce cap sert de benchmark de cohorte, toujours sur
 # prix *demandés* (pas un cap transactionnel).
-GROUNDED_VACANCY = 0.05             # même vacance forfaitaire que le cap implicite
+GROUNDED_VACANCY = 0.05             # repli; les appelants passent la vacance SCHL de la ville
 GROUNDED_MGMT_PCT = 0.05            # gestion, % des revenus effectifs
 GROUNDED_MAINT_PER_DOOR = 600.0     # entretien/réparations courants, $/porte/an
 GROUNDED_RESERVE_PER_DOOR = 300.0   # réserve de remplacement (capex), $/porte/an
@@ -254,13 +254,14 @@ def grounded_expenses(
     units: int,
     known_taxes: float,
     declared: dict[str, float],
+    vacancy: float = GROUNDED_VACANCY,
 ) -> tuple[float, dict[str, float]]:
     """Opex souscripteur annuel + ventilation {poste: montant}.
 
     Les lignes déclarées « Gestion/Administration » ou « Entretien » remplacent
     l'allocation modélisée correspondante (pas de double comptage).
     """
-    effective = gross_revenue * (1 - GROUNDED_VACANCY)
+    effective = gross_revenue * (1 - vacancy)
     parts: dict[str, float] = {
         "Taxes": known_taxes,
         "Déclarées (vendeur)": sum(v for v in declared.values() if v and v > 0),
@@ -280,14 +281,15 @@ def grounded_noi(
     units: int | None,
     known_taxes: float | None,
     declared: dict[str, float] | None,
+    vacancy: float = GROUNDED_VACANCY,
 ) -> float | None:
     """NOI souscripteur fondé sur les dépenses déclarées. None si l'annonce ne
     déclare pas à la fois des dépenses ventilées et des taxes réelles."""
     if not (gross_revenue and gross_revenue > 0 and units and units >= 2
             and known_taxes and known_taxes > 0 and declared):
         return None
-    opex, _ = grounded_expenses(gross_revenue, units, known_taxes, declared)
-    return gross_revenue * (1 - GROUNDED_VACANCY) - opex
+    opex, _ = grounded_expenses(gross_revenue, units, known_taxes, declared, vacancy)
+    return gross_revenue * (1 - vacancy) - opex
 
 
 def grounded_cap_rate(
@@ -296,11 +298,12 @@ def grounded_cap_rate(
     units: int | None,
     known_taxes: float | None,
     declared: dict[str, float] | None,
+    vacancy: float = GROUNDED_VACANCY,
 ) -> float | None:
     """Cap fondé = NOI souscripteur / prix demandé (brut, non borné)."""
     if not price or price <= 0:
         return None
-    noi = grounded_noi(gross_revenue, units, known_taxes, declared)
+    noi = grounded_noi(gross_revenue, units, known_taxes, declared, vacancy)
     if noi is None or noi <= 0:
         return None
     return noi / price
@@ -323,10 +326,11 @@ def broker_noi(
     units: int | None,
     known_taxes: float | None,
     declared: dict[str, float] | None,
+    vacancy: float = GROUNDED_VACANCY,
 ) -> float | None:
     """NOI tel que présenté par le vendeur. Mêmes conditions que `grounded_noi`
     (sinon les deux ne sont pas comparables)."""
-    if grounded_noi(gross_revenue, units, known_taxes, declared) is None:
+    if grounded_noi(gross_revenue, units, known_taxes, declared, vacancy) is None:
         return None
     declared_total = sum(v for v in declared.values() if v and v > 0)
     return gross_revenue - known_taxes - declared_total
@@ -353,14 +357,15 @@ def noi_bridge(
     units: int | None,
     known_taxes: float | None,
     declared: dict[str, float] | None,
+    vacancy: float = GROUNDED_VACANCY,
 ) -> NoiBridge | None:
     """Pont NOI vendeur → NOI souscripteur. None si non calculable ou si le NOI
     vendeur n'est pas positif."""
-    b = broker_noi(gross_revenue, units, known_taxes, declared)
+    b = broker_noi(gross_revenue, units, known_taxes, declared, vacancy)
     if b is None or b <= 0:
         return None
-    _, parts = grounded_expenses(gross_revenue, units, known_taxes, declared)
-    steps = [(f"Vacance ({GROUNDED_VACANCY:.0%})", gross_revenue * GROUNDED_VACANCY)]
+    _, parts = grounded_expenses(gross_revenue, units, known_taxes, declared, vacancy)
+    steps = [(f"Vacance ({vacancy:.1%})", gross_revenue * vacancy)]
     steps += [(k, v) for k, v in parts.items() if k not in _SELLER_PARTS]
     return NoiBridge(
         broker_noi=b,

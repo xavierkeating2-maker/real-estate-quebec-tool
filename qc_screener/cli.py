@@ -12,7 +12,7 @@ from .analyzer import (
 )
 from .config import LepineCriteria, LocationFilter, NotifyConfig
 from .geo import haversine_km
-from .lepine import compute_metrics, screen
+from .lepine import compute_metrics, screen, vacancy_for
 from .models import Listing
 from rich.panel import Panel
 
@@ -568,28 +568,30 @@ def analyze_deal(
         console.print("[red]Nombre de logements inconnu.[/red]")
         raise typer.Exit(1)
 
-    # Priorite si pas de revenu fourni par l'utilisateur:
-    #   (1) per_unit_rents extraits par LLM × 12  (donnees seller-specifiques)
-    #   (2) cohorte de loyer du marche par ville × bedrooms
-    #   (3) revenus annonces par le vendeur (annual_gross_revenue)
-    llm_used = False
-    if stabilized_revenue <= 0 and listing.per_unit_rents:
-        llm_total = sum(listing.per_unit_rents) * 12
-        if llm_total >= 5000:
-            stabilized_revenue = llm_total
-            llm_used = True
-            console.print(
-                f"[green]✓ Revenus extraits par LLM:[/green] "
-                f"{listing.per_unit_rents} × 12 = {llm_total:,.0f} $/an "
-                f"(confiance {listing.extraction_confidence or 0:.2f})"
-            )
+    # Revenus EN PLACE : revenus annonces, sinon loyers LLM s'ils couvrent
+    # TOUS les logements (un loyer cite sur 4 n'est pas un revenu total). La
+    # projection part de la; la cible stabilisee par defaut = le plus eleve de
+    # (en place, marche) — meme regle que l'Analyseur Streamlit.
+    user_revenue = stabilized_revenue > 0
+    llm_total = (
+        sum(listing.per_unit_rents) * 12
+        if listing.per_unit_rents and len(listing.per_unit_rents) == listing.units
+        else None
+    )
+    in_place_base = listing.annual_gross_revenue or llm_total
+    if not listing.annual_gross_revenue and llm_total:
+        console.print(
+            f"[green]✓ Revenus en place extraits par LLM:[/green] "
+            f"{listing.per_unit_rents} × 12 = {llm_total:,.0f} $/an "
+            f"(confiance {listing.extraction_confidence or 0:.2f})"
+        )
 
     # Auto-fill stabilized revenue from rent-comp cohort medians when caller didn't supply.
     market_revenue: float | None = None
     market_breakdown: list[tuple[int, float | None, int]] = []
     market_city: str | None = None
     market_used = False
-    if stabilized_revenue <= 0 and not no_market:
+    if not user_revenue and not no_market:
         mix = (
             [int(x) for x in unit_mix.split(",")] if unit_mix
             else market.default_unit_mix(
@@ -602,9 +604,11 @@ def analyze_deal(
         market_revenue, market_breakdown, market_city = market.estimate_market_revenue(
             conn, listing.city, mix
         )
-        if market_revenue:
+        if market_revenue and (not in_place_base or market_revenue > in_place_base):
             stabilized_revenue = market_revenue
             market_used = True
+    if stabilized_revenue <= 0:
+        stabilized_revenue = in_place_base or 0.0
 
     known_taxes = None
     tax_total = (listing.municipal_tax or 0) + (listing.school_tax or 0)
@@ -660,7 +664,7 @@ def analyze_deal(
     inputs = DealInputs(
         purchase_price=offer or listing.asking_price or 0.0,
         units=listing.units,
-        gross_annual_revenue=stabilized_revenue or listing.annual_gross_revenue or 0.0,
+        gross_annual_revenue=stabilized_revenue,
         annual_expenses=expenses if expenses > 0 else None,
         known_taxes=known_taxes,
         down_payment_pct=down_pct / 100,
@@ -674,9 +678,8 @@ def analyze_deal(
         annual_rent_growth=rent_growth_frac,
         expense_ratio=expense_ratio_frac,
         in_place_revenue=(
-            listing.annual_gross_revenue
-            if stabilized_revenue and listing.annual_gross_revenue
-            and stabilized_revenue > listing.annual_gross_revenue else None
+            in_place_base
+            if in_place_base and stabilized_revenue > in_place_base else None
         ),
         turnover_rate=turnover_frac,
         in_place_rent_growth=tal_growth / 100,
@@ -698,9 +701,9 @@ def analyze_deal(
         rev_diff = f"  (vs annonce {listing.annual_gross_revenue:,.0f} $)"
     rev_label = "Revenus stab."
     if market_used:
-        rev_label = f"Revenus marche"
-    elif stabilized_revenue == 0 and listing.annual_gross_revenue:
-        rev_label = "Revenus annonce"
+        rev_label = "Revenus marche"
+    elif not user_revenue and in_place_base:
+        rev_label = "Revenus en pl."
 
     header = (
         f"[bold]{source_id}[/bold]  {listing.city or '?'}  ({listing.units} logts, "
@@ -731,7 +734,7 @@ def analyze_deal(
                 lines.append(f"  Logt {i} ({br}ch): {rent:>7,.0f} $/mois  (n={n})")
             else:
                 lines.append(f"  Logt {i} ({br}ch): [red]pas assez de comparables[/red] (n={n})")
-        if market_used and listing.annual_gross_revenue:
+        if market_revenue and listing.annual_gross_revenue:
             gap = market_revenue - listing.annual_gross_revenue
             pct = gap / listing.annual_gross_revenue * 100
             lines.append("")
@@ -740,15 +743,18 @@ def analyze_deal(
                 f"-> Marche: {market_revenue:,.0f} $/an  "
                 f"({'+' if gap >= 0 else ''}{gap:,.0f} $, {pct:+.0f}%)"
             )
+            if not market_used:
+                lines.append("[dim]Marche sous l'annonce : cible = revenus en place "
+                             "(mix suppose ou revenus non residentiels probables).[/dim]")
         console.print(Panel("\n".join(lines), title="Loyers de marche", border_style="magenta"))
-    elif stabilized_revenue == 0 and not no_market:
+    elif not user_revenue and not no_market:
         console.print("[yellow]Pas de cohorte de loyer pour cette ville+mix.[/yellow]")
 
     # Pont NOI vendeur -> souscripteur (annonce telle quelle : prix demande,
     # revenus annonces) — le coussin a negocier quand le vendeur defend son cap.
     bridge = valuation.noi_bridge(
         listing.annual_gross_revenue, listing.units, known_taxes,
-        listing.declared_expenses,
+        listing.declared_expenses, vacancy_for(listing.city, LepineCriteria()),
     )
     if bridge and listing.asking_price:
         ask = listing.asking_price

@@ -13,7 +13,7 @@ def _monthly_mortgage_payment(principal: float, annual_rate: float, years: int) 
     return principal * (r * (1 + r) ** n) / ((1 + r) ** n - 1)
 
 
-def _vacancy_for(city: str | None, c: LepineCriteria) -> float:
+def vacancy_for(city: str | None, c: LepineCriteria) -> float:
     """Vacance SCHL par ville (fallback `vacancy_rate_default`). Cache via
     `schl.load_rates` (lru), donc appelable par annonce sans cout repete."""
     try:
@@ -42,7 +42,7 @@ def compute_metrics(listing: Listing, c: LepineCriteria) -> Metrics:
         # par ville, plancher taxes si connues. `estimate_noi` est la source
         # unique du NOI (annee de reference) — ne pas reimplementer ici.
         exp_ratio, _ = estimate_expense_ratio(units, listing.year_built)
-        vac = _vacancy_for(listing.city, c)
+        vac = vacancy_for(listing.city, c)
         known_taxes = (listing.municipal_tax or 0) + (listing.school_tax or 0) or None
         noi = estimate_noi(revenue, vac, exp_ratio, known_taxes, listing.annual_expenses)
         m.estimated_noi = round(noi, 0)

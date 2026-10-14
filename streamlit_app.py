@@ -24,7 +24,7 @@ from qc_screener.analyzer import (
 from qc_screener.cities import normalize_city
 from qc_screener.config import LepineCriteria, LocationFilter
 from qc_screener.geo import haversine_km
-from qc_screener.lepine import compute_metrics, screen
+from qc_screener.lepine import compute_metrics, screen, vacancy_for
 from qc_screener.market import city_centroids, default_unit_mix, estimate_market_revenue
 from qc_screener.models import Listing
 from qc_screener import regions as regions_mod, registre_foncier, schl, twins, valuation
@@ -110,34 +110,26 @@ def _load_listings(crit: LepineCriteria) -> pd.DataFrame:
             continue
         m = compute_metrics(L, crit)
         v = screen(L, crit)
-        # ── Valorisation (hypothèses standardisées, cohérentes catalogue) ──
-        # Ratio de dépenses par nb de logts + âge; vacance forfaitaire 5 %;
-        # plancher taxes si connues. Sert au « cap implicite » et à la valeur
-        # fondamentale de cohorte. Le NOI vient de la source unique (valuation).
-        std_exp_ratio, _ = estimate_expense_ratio(L.units, L.year_built)
+        # ── Valorisation : MÊMES hypothèses que le screen (une seule vacance,
+        # celle de la SCHL pour la ville; ratio de dépenses par nb logts + âge;
+        # plancher taxes). « Cap impl. » == le cap qui décide pass/fail.
+        vac = vacancy_for(L.city, crit)
         std_taxes = (L.municipal_tax or 0) + (L.school_tax or 0) or None
-        std_noi = (
-            valuation.estimate_noi(
-                L.annual_gross_revenue, 0.05, std_exp_ratio, std_taxes
-            )
-            if (L.annual_gross_revenue and L.annual_gross_revenue > 0) else None
-        )
-        implied_cap = valuation.implied_cap_rate(
-            L.asking_price, L.annual_gross_revenue, 0.05, std_exp_ratio, std_taxes
-        )
+        std_noi = m.estimated_noi
+        implied_cap = m.cap_rate
         # Cap « fondé » : opex souscripteur à partir des dépenses déclarées +
         # taxes réelles (None si l'annonce n'en déclare pas). Benchmark seulement.
         grounded_noi = valuation.grounded_noi(
-            L.annual_gross_revenue, L.units, std_taxes, L.declared_expenses
+            L.annual_gross_revenue, L.units, std_taxes, L.declared_expenses, vac
         )
         grounded_cap = valuation.grounded_cap_rate(
             L.asking_price, L.annual_gross_revenue, L.units, std_taxes,
-            L.declared_expenses,
+            L.declared_expenses, vac,
         )
         # NOI « vendeur » (revenus − taxes − dépenses déclarées) : sert au pont
         # vendeur → souscripteur et au coussin typique de la cohorte.
         bridge = valuation.noi_bridge(
-            L.annual_gross_revenue, L.units, std_taxes, L.declared_expenses
+            L.annual_gross_revenue, L.units, std_taxes, L.declared_expenses, vac
         )
         market_rev, market_note = None, None
         if L.units:
@@ -178,11 +170,17 @@ def _load_listings(crit: LepineCriteria) -> pd.DataFrame:
             "municipal_evaluation": L.municipal_evaluation,
             "annual_gross_revenue": L.annual_gross_revenue,
             "mrb": m.mrb,
-            "market_revenue": market_rev,
-            "market_note": market_note,
+            # Usage mixte : `units` ne compte que le résidentiel (Centris
+            # « Résidentiel (1) » + un commerce) — le loyer de marché ignore le
+            # local commercial, donc pas de revenu/MRB marché comparable.
+            "market_revenue": None if is_mixed_use else market_rev,
+            "market_note": (
+                "🏬 usage mixte — loyer commercial non estimé"
+                if is_mixed_use and market_rev else market_note
+            ),
             "mrb_market": (
                 round(L.asking_price / market_rev, 2)
-                if (market_rev and L.asking_price) else None
+                if (market_rev and L.asking_price and not is_mixed_use) else None
             ),
             "price_per_door": m.price_per_door,
             "price_to_eval": m.price_to_eval,
@@ -226,6 +224,7 @@ def _load_listings(crit: LepineCriteria) -> pd.DataFrame:
             "is_active": bool(is_active) if is_active is not None else True,
             "last_seen_at": last_seen_at,
             "std_noi": std_noi,
+            "vacancy": vac,
             "implied_cap": implied_cap,
             "grounded_noi": grounded_noi,
             "grounded_cap": grounded_cap,
@@ -653,8 +652,9 @@ with tab_annonces:
             **MRB_COLUMNS,
             "implied_cap": st.column_config.NumberColumn(
                 "Cap impl.", format="percent",
-                help="Cap implicite au prix demandé (NOI standardisé / prix). "
-                     "Plus haut = moins cher pour ses revenus.",
+                help="Cap au prix demandé = NOI / prix, le même qui décide le "
+                     "statut Lépine (vacance SCHL de la ville, dépenses par taille "
+                     "et âge, plancher taxes). Plus haut = moins cher pour ses revenus.",
             ),
             "grounded_cap": st.column_config.NumberColumn(
                 "Cap fondé", format="percent",
@@ -866,7 +866,8 @@ with tab_aubaines:
             **MRB_COLUMNS,
             "implied_cap": st.column_config.NumberColumn(
                 "Cap impl.", format="percent",
-                help="Cap implicite au prix demandé (NOI standardisé / prix).",
+                help="Cap au prix demandé = NOI / prix, le même qui décide le "
+                     "statut Lépine.",
             ),
             "grounded_cap": st.column_config.NumberColumn(
                 "Cap fondé", format="percent",
@@ -1090,59 +1091,48 @@ with tab_analyse:
                 conn, listing_row.get("city"), unit_mix
             )
 
-        # Priorite: rents extraits LLM > cohorte marche > revenus annonce.
+        # Revenus EN PLACE (ce que paient les locataires actuels) : revenus
+        # annoncés, sinon loyers LLM complets. La projection part toujours de là.
+        # Cible STABILISÉE par défaut : le plus élevé de (en place, marché) — un
+        # marché sous l'annonce vient surtout d'un mix de chambres supposé ou de
+        # revenus non résidentiels (stationnement, commerce), pas de loyers
+        # au-dessus du marché : on ne projette pas de baisse.
         extracted = listing_row.get("extracted_revenue")
-        has_extracted = bool(extracted and not pd.isna(extracted))
+        extracted = float(extracted) if (extracted and not pd.isna(extracted)) else None
         listed_rev_val = listing_row.get("annual_gross_revenue")
         listed_rev_val = (
             float(listed_rev_val)
             if (listed_rev_val and not pd.isna(listed_rev_val)) else None
         )
-        # Option 1 — quand le loyer de marche sous-estime largement les revenus
-        # annonces (immeuble mixte commercial/residentiel dont l'unite commerciale
-        # n'est pas comptee dans `units`, ou logements sous-loues vs marche),
-        # l'auto-remplissage marche fausse le cashflow (peut le rendre tres
-        # negatif). On prefere alors les revenus annonces comme defaut — pour
-        # concorder avec l'onglet Aubaines — et on avertit de l'ecart.
-        MARKET_UNDERCOUNT_FACTOR = 1.5
-        market_undercounts = bool(
-            not has_extracted and use_market and market_rev and listed_rev_val
-            and listed_rev_val >= MARKET_UNDERCOUNT_FACTOR * market_rev
+        in_place_base = listed_rev_val or extracted
+        in_place_label = "annoncés" if listed_rev_val else "loyers extraits par LLM"
+        use_market_rev = bool(market_rev) and (
+            not in_place_base or market_rev > in_place_base
         )
-        if market_undercounts:
-            st.warning(
-                f"⚠️ **Revenus annoncés {fmt_money(listed_rev_val)}/an ≈ "
-                f"{listed_rev_val / market_rev:.1f}× le loyer de marché des {units} "
-                f"logement(s) résidentiel(s) ({fmt_money(market_rev)}/an).** "
-                "Cause probable : unité commerciale / usage mixte non comptée dans "
-                "« logements », ou logements sous-loués vs marché. Le défaut est réglé "
-                "sur les **revenus annoncés** pour concorder avec l'onglet Aubaines — "
-                "décoche « Auto-remplir avec loyers du marché » ou ajuste le champ "
-                "ci-dessous pour tester un autre scénario."
-            )
 
         col4, col5 = st.columns(2)
-        if has_extracted:
-            default_revenue = int(extracted)
-            col4.success(
-                f"🤖 Revenus extraits par LLM: **{fmt_money(extracted)}/an** "
-                f"(loyers par logt: {listing_row.get('per_unit_rents')})"
-            )
-        elif market_undercounts:
-            default_revenue = int(listed_rev_val)
-            col4.info(
-                f"Revenus annoncés: **{fmt_money(default_revenue)}/an** "
-                f"(marché {canon}: {fmt_money(market_rev)}/an — sous-estimé)"
-            )
-        elif use_market and market_rev:
+        if use_market_rev:
             default_revenue = int(market_rev)
-            col4.success(f"Loyer marché ({canon}): **{fmt_money(market_rev)}/an**")
-        elif listed_rev_val:
-            default_revenue = int(listed_rev_val)
-            col4.info(f"Revenus annoncés: **{fmt_money(default_revenue)}/an**")
+        elif in_place_base:
+            default_revenue = int(in_place_base)
         else:
             default_revenue = 0
             col4.warning("Pas de revenus disponibles — entrer manuellement.")
+        if in_place_base:
+            col4.info(
+                f"En place ({in_place_label}) : **{fmt_money(in_place_base)}/an**"
+                + (f"  ·  marché ({canon}) : **{fmt_money(market_rev)}/an** "
+                   f"({(market_rev / in_place_base - 1) * 100:+.0f} %)" if market_rev else "")
+                + ("  →  cible stabilisée = marché; la projection part des revenus en "
+                   "place et rejoint le marché au fil du roulement."
+                   if use_market_rev else
+                   "  →  cible stabilisée = revenus en place"
+                   + (" (marché plus bas : mix de chambres supposé ou revenus non "
+                      "résidentiels probables)." if market_rev else "."))
+            )
+        elif market_rev:
+            col4.success(f"Loyer marché ({canon}) : **{fmt_money(market_rev)}/an** "
+                         "(aucun revenu en place connu).")
 
         stabilized_revenue = col4.number_input(
             "Revenus stabilisés ($/an)", min_value=0, value=default_revenue, step=1000
@@ -1248,8 +1238,8 @@ with tab_analyse:
             # Revenus en place : seulement si les stabilisés dépassent l'annonce
             # (hausse seulement) — sinon le parc part au loyer stabilisé.
             in_place_rev = (
-                float(listed_rev_val)
-                if listed_rev_val and float(stabilized_revenue) > float(listed_rev_val)
+                in_place_base
+                if in_place_base and float(stabilized_revenue) > in_place_base
                 else None
             )
             hp6.caption(
@@ -1313,11 +1303,28 @@ with tab_analyse:
 
             st.divider()
             m1, m2, m3, m4 = st.columns(4)
-            m1.metric("TGA (Année 1)", fmt_pct(res.year_1.cap_rate))
-            m2.metric("MRB", f"{res.year_1.mrb:.1f}")
-            m3.metric("Cashflow/porte/mois", fmt_money(res.year_1.cashflow_per_door_month))
+            m1.metric("TGA (Année 1)", fmt_pct(res.year_1.cap_rate),
+                      help="NOI de l'an 1 / prix d'offre — même définition que le "
+                           "catalogue (qui utilise le prix demandé).")
+            m2.metric("MRB (Année 1)", f"{res.year_1.mrb:.1f}",
+                      help="Prix d'offre / revenus bruts de l'an 1 (en place + logements "
+                           "reloués au marché la 1re année). Voir MRB annoncé / marché "
+                           "ci-dessous.")
+            m3.metric("Cashflow/porte/mois", fmt_money(res.year_1.cashflow_per_door_month),
+                      help="An 1, avec le financement des curseurs (appliqué aussi au "
+                           "catalogue).")
             irr_str = fmt_pct(res.irr_5_year) if res.irr_5_year is not None else "n/a"
             m4.metric("IRR 5 ans (incl. sortie)", irr_str)
+            mrb_bits = []
+            if in_place_base:
+                mrb_bits.append(f"MRB annoncé **{offer / in_place_base:.1f}**")
+            if market_rev:
+                mrb_bits.append(f"MRB marché **{offer / market_rev:.1f}**")
+            if mrb_bits:
+                st.caption(
+                    " · ".join(mrb_bits) + f" — au prix d'offre {fmt_money(offer)} "
+                    "(les colonnes du catalogue utilisent le prix demandé)."
+                )
 
             st.subheader("Capital requis")
             cap_rows = [
@@ -1342,7 +1349,7 @@ with tab_analyse:
                 "Année": s.year,
                 "Revenus effectifs": s.effective_revenue,
                 "NOI": s.noi,
-                "TGA": s.cap_rate,
+                "TGA s/ prix": s.cap_rate,
                 "Cashflow annuel": s.annual_cashflow,
                 "$/porte/mois": s.cashflow_per_door_month,
                 "Valeur": s.property_value,
@@ -1353,7 +1360,9 @@ with tab_analyse:
                 column_config={
                     "Revenus effectifs": st.column_config.NumberColumn(format="%.0f $"),
                     "NOI": st.column_config.NumberColumn(format="%.0f $"),
-                    "TGA": st.column_config.NumberColumn(format="percent"),
+                    "TGA s/ prix": st.column_config.NumberColumn(
+                        format="percent", help="NOI de l'année / prix d'achat.",
+                    ),
                     "Cashflow annuel": st.column_config.NumberColumn(format="%.0f $"),
                     "$/porte/mois": st.column_config.NumberColumn(format="%.0f $"),
                     "Valeur": st.column_config.NumberColumn(format="%.0f $"),
@@ -1495,6 +1504,7 @@ with tab_analyse:
                 listing_row.get("annual_gross_revenue"), listing_row.get("units"),
                 listing_row.get("taxes_total"),
                 decl_b if isinstance(decl_b, dict) else None,
+                listing_row.get("vacancy") or valuation.GROUNDED_VACANCY,
             )
             ask_b = listing_row.get("asking_price")
             if bridge and ask_b:
@@ -1885,12 +1895,13 @@ MRB médian, prix/porte médian et prix/éval médian de la cohorte appliqués a
 sujet. Une triangulation, pas une vérité.
 
 **Cap implicite & « Écart vs marché » (onglets Annonces / Aubaines)**
-Chaque annonce affiche son **cap implicite** au prix demandé (NOI standardisé ÷
-prix) et son **écart vs marché** (valeur au cap médian de cohorte ÷ prix − 1,
-positif = sous le marché). Toutes ces valeurs utilisent des **hypothèses
-standardisées** (ratio de dépenses par taille/âge, vacance 5 %, plancher taxes
-si connues) car `annual_expenses` n'est jamais divulgué — donc le cap est un
-outil de prix *relatif*, à valider avec les vrais états financiers du vendeur.
+Chaque annonce affiche son **cap implicite** au prix demandé (NOI ÷ prix — le
+même cap que le screen Lépine) et son **écart vs marché** (valeur au cap médian
+de cohorte ÷ prix − 1, positif = sous le marché). Le NOI utilise les mêmes
+hypothèses partout : ratio de dépenses par taille/âge, vacance SCHL de la ville
+(sinon Québec 10 000+), plancher taxes si connues. Les dépenses totales ne sont
+jamais divulguées — le cap reste un outil de prix *relatif*, à valider avec les
+vrais états financiers du vendeur.
 
 ---
 
