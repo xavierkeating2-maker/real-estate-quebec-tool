@@ -27,9 +27,6 @@ Measured 2026-09-21: extraction costs **~$0.00274/call** on Haiku 4.5, and **pro
 - **Yearly refresh of the rent-rule constants** *(filed 2026-10-13)*
   `analyzer.TAL_BASE_RATE` (3.1% for 2026) changes every January; `schl.TURNOVER_RATES` is a hand-copied snapshot of CMHC's Oct 2025 Rental Market Report table 3.1.6 (no StatCan/WDS equivalent), new edition each winter at cmhc-schl.gc.ca → Rental market report data tables (`rmr-quebec-YYYY-en.xlsx`).
 
-- **`schl.SATELLITE_TO_CMA` misses suburbs** *(filed 2026-10-13)*
-  Sainte-Thérèse (and likely Rosemère, Boisbriand, Lorraine, other North Shore and South Shore towns) aren't mapped to the Montréal CMA, so their vacancy, rent growth and turnover fall back to the provincial figures. Could be generated from StatCan's CMA → CSD concordance instead of a hand list.
-
 ### New tools / sources
 
 - **Wire declared expenses into the NOI model (underwriter opex)** *(filed 2026-07-02, premise corrected + partially done 2026-08-20)*
@@ -54,6 +51,9 @@ Measured 2026-09-21: extraction costs **~$0.00274/call** on Haiku 4.5, and **pro
 ## ✅ Done
 
 ### 2026-10-13
+
+- **City → SCHL centre matching (suburbs, boroughs, sectors)** *(filed + done 2026-10-13)*
+  SCHL lookups (vacancy, rent growth, turnover) matched on the raw listing city, so Montréal boroughs (Plateau, Hochelaga), Laval / Longueuil / Lévis / Gatineau sectors and every suburb missing from the hand list fell to the provincial fallback: **1,542 of 4,041** in-radius listings. New shared `schl._lookup`: raw name → `cities.normalize_city` municipality → its CMA/CA from StatCan's Statistical Area Classification (SGC 2021, `qc_screener/csd_cma_2021.json`, 253 QC municipalities, built by `scripts/build_csd_cma.py`; IMDB pages answer in ~30 s, so ~20 min), with `SATELLITE_TO_CMA` kept for boroughs/sectors; spelling-insensitive (« la-prairie » = « La Prairie », « l-assomption » = « L'Assomption »). Dropped the substring fallback (could match « saint-georges » inside « saint-georges-de-clarenceville »). Also: added the missing CA 50,000+ vacancy table (34-10-0131: Granby, Saint-Hyacinthe, Shawinigan…), and values more than 2 years older than the latest survey are ignored (Saint-Jean-sur-Richelieu stopped in 2016 when it joined the Montréal CMA; Drummondville 2022 at 0.4%). Fallbacks now 550 (vacancy) — towns outside any CMA/CA (Rawdon, Saint-Sauveur, Farnham…) plus Drummondville/Joliette without a recent rate. Screen passers unchanged (34 + 7). 26590694 (Sainte-Thérèse) now uses Montréal: vacancy 3.3%, CF 83 → 72 $/door.
 
 - **Streamlit consistency pass: catalog = Analyseur** *(filed 2026-09-15 / 2026-10-13, done 2026-10-13)*
   Audit of the 4,041 in-radius listings. (1) Partial LLM rents (1 rent quoted for a 4-plex) were the Analyseur's default revenue on 100 listings; now only a complete per-unit list counts. (2) Vacancy fallback for cities without an SCHL rate (1,542 listings) was an unweighted 1.7% mean of ~40 centres; now CMHC's weighted Quebec 10,000+ 2.7%. (3) Analyseur and `analyze-deal` always start the projection from the in-place revenue (listed, else complete LLM rents); default stabilized target = max(in place, market). A market estimate below the listing (589 listings > 20% below, usually an assumed bedroom mix or parking/commercial income) no longer replaces real rents. (4) One vacancy everywhere (city SCHL): "Cap impl." is now exactly the screen's cap; "Cap fondé" and the NOI bridge take the same vacancy instead of a flat 5%. (5) The projection's TGA is NOI / purchase price (was NOI / appreciated value, 6.05% vs 6.32% on 26590694). (6) Analyseur header: "MRB (Année 1)" plus MRB annoncé / marché at the offer price. (7) Mixed-use listings (Centris counts only residential units) show no market revenue / MRB marché (252 in radius). 26590694 now reads TGA 6.32% · MRB 10.0 · CF 83 $ in both the catalog and the Analyseur.

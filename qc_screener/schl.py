@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import csv
 import io
+import json
+import re
 import unicodedata
 import zipfile
 from datetime import datetime, timezone
@@ -22,6 +24,8 @@ from pathlib import Path
 
 import httpx
 
+from .cities import normalize_city
+
 USER_AGENT = "qc-screener/0.1 (personal real-estate research)"
 CACHE_DIR = Path("data/cache/schl")
 META_NAME = "vacancy.meta"                    # simple timestamp file
@@ -29,7 +33,8 @@ META_NAME = "vacancy.meta"                    # simple timestamp file
 # Deux tables complementaires (RMR + AR) — merge en une seule dict city→rate.
 TABLES = {
     "34100127": "vacancy_cma.csv",            # RMR: Montreal, Quebec, Gatineau, etc.
-    "34100132": "vacancy_ca.csv",             # AR: Rimouski, Alma, Val-d'Or, etc.
+    "34100131": "vacancy_ca50.csv",           # AR 50 000+ : Drummondville, Granby, Saint-Hyacinthe…
+    "34100132": "vacancy_ca.csv",             # AR 10 000-49 999 : Rimouski, Alma, Val-d'Or…
     "34100133": "rents.csv",                  # Loyer moyen par centre × type de logt (Bachelor/1BR/2BR/3BR)
 }
 WDS_URL = "https://www150.statcan.gc.ca/t1/wds/rest/getFullTableDownloadCSV/{tid}/en"
@@ -52,6 +57,17 @@ def _client() -> httpx.Client:
     return httpx.Client(
         headers={"User-Agent": USER_AGENT}, follow_redirects=True, timeout=60
     )
+
+
+# Un centre dont la derniere valeur publiee date de plus de 2 ans avant
+# l'enquete la plus recente est ecarte : Saint-Jean-sur-Richelieu s'arrete en
+# 2016 (absorbe par la RMR de Montreal), Drummondville en 2022 (0.4 %). Mieux
+# vaut sa RMR/AR ou le repli provincial qu'un taux perime.
+MAX_STALENESS_YEARS = 2
+
+
+def _drop_stale(by_city: dict[str, tuple[int, float]], latest_year: int) -> dict[str, tuple[int, float]]:
+    return {k: v for k, v in by_city.items() if v[0] >= latest_year - MAX_STALENESS_YEARS}
 
 
 def _cache_paths() -> dict[str, Path]:
@@ -160,6 +176,78 @@ def _strip_accents_lower(s: str | None) -> str:
     return stripped.lower()
 
 
+# Municipalité → RMR/AR officielle (StatCan, CSS 2021), générée par
+# scripts/build_csd_cma.py. `SATELLITE_TO_CMA` reste prioritaire : il couvre
+# les arrondissements/secteurs (Verdun, Sainte-Foy…) qui ne sont pas des
+# municipalités.
+_CSD_CMA_PATH = Path(__file__).with_name("csd_cma_2021.json")
+
+
+def _norm_cma(name: str) -> str:
+    """« Ottawa - Gatineau » → « ottawa-gatineau » (forme des clés SCHL)."""
+    return re.sub(r"\s*-\s*", "-", _strip_accents_lower(name))
+
+
+@lru_cache(maxsize=1)
+def csd_to_cma() -> dict[str, str]:
+    """{municipalité normalisée: RMR/AR normalisée}. Un nom porté par deux
+    municipalités de RMR/AR différentes est écarté (ambigu)."""
+    try:
+        data = json.loads(_CSD_CMA_PATH.read_text(encoding="utf-8"))["csd"]
+    except (OSError, ValueError, KeyError):
+        return {}
+    out: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for v in data.values():
+        k, cma = _strip_accents_lower(v["csd"]), _norm_cma(v["cma"])
+        if k in out and out[k] != cma:
+            ambiguous.add(k)
+        out[k] = cma
+    for k in ambiguous:
+        out.pop(k)
+    return out
+
+
+def _slug(name: str) -> str:
+    """« L'Assomption », « la prairie », « Saint-Lin--Laurentides » → forme
+    comparable : lettres/chiffres reliés par un seul tiret."""
+    return "-".join(re.findall(r"[a-z0-9]+", _strip_accents_lower(name)))
+
+
+@lru_cache(maxsize=1)
+def _parent_by_slug() -> dict[str, str]:
+    """{slug municipalité/secteur: RMR/AR} — table officielle, surchargée par
+    `SATELLITE_TO_CMA` (arrondissements et secteurs)."""
+    out = {_slug(k): v for k, v in csd_to_cma().items()}
+    out.update({_slug(k): v for k, v in SATELLITE_TO_CMA.items()})
+    return out
+
+
+@lru_cache(maxsize=4096)
+def _city_slugs(city: str) -> tuple[str, ...]:
+    """Slugs candidats d'une ville, du plus précis au plus large : nom brut,
+    municipalité normalisée, puis RMR/AR de l'un ou l'autre."""
+    names = [n for n in dict.fromkeys([_slug(city), _slug(normalize_city(city))]) if n]
+    parents = [_slug(_parent_by_slug()[n]) for n in names if n in _parent_by_slug()]
+    return tuple(dict.fromkeys(names + parents))
+
+
+def _lookup(city: str | None, table: dict):
+    """(libellé du centre, valeur) pour une ville : nom brut, puis municipalité
+    normalisée (« laval-auteuil » → Laval, « le-plateau-mont-royal » → Montréal),
+    puis sa RMR/AR. Libellé = « Montreal (le-plateau-mont-royal) » quand le taux
+    vient d'un autre nom que la ville affichée. None si rien ne correspond."""
+    if not city:
+        return None
+    raw = _strip_accents_lower(city)
+    by_slug = {_slug(k): k for k in table}
+    hit = next((by_slug[n] for n in _city_slugs(city) if n in by_slug), None)
+    if hit is None:
+        return None
+    label = city if hit == raw else f"{hit.title()} ({city})"
+    return label, table[hit]
+
+
 @lru_cache(maxsize=1)
 def load_rates() -> tuple[dict[str, tuple[int, float]], float | None]:
     """Charge {ville_normalisee: (annee, taux_pct)} pour tous les centres du QC.
@@ -176,7 +264,7 @@ def load_rates() -> tuple[dict[str, tuple[int, float]], float | None]:
     recents disponibles pour l'annee la plus recente).
     """
     latest_by_city: dict[str, tuple[int, float]] = {}
-    vacancy_tables = {"34100127", "34100132"}
+    vacancy_tables = {"34100127", "34100131", "34100132"}
     for tid, path in _cache_paths().items():
         if tid not in vacancy_tables or not path.exists():
             continue
@@ -201,6 +289,7 @@ def load_rates() -> tuple[dict[str, tuple[int, float]], float | None]:
     if not latest_by_city:
         return {}, None
     latest_year = max(y for y, _ in latest_by_city.values())
+    latest_by_city = _drop_stale(latest_by_city, latest_year)
     same_year = [v for y, v in latest_by_city.values() if y == latest_year]
     qc_avg = sum(same_year) / len(same_year) if same_year else None
     return latest_by_city, qc_avg
@@ -265,6 +354,7 @@ def load_rent_growth() -> tuple[dict[str, tuple[int, float]], float | None]:
     if not cagr_by_city:
         return {}, None
     latest_year = max(y for y, _ in cagr_by_city.values())
+    cagr_by_city = _drop_stale(cagr_by_city, latest_year)
     same_year = [g for y, g in cagr_by_city.values() if y == latest_year]
     qc_median = sorted(same_year)[len(same_year) // 2] if same_year else None
     return cagr_by_city, qc_median
@@ -273,24 +363,15 @@ def load_rent_growth() -> tuple[dict[str, tuple[int, float]], float | None]:
 def rent_growth_estimate(city: str | None) -> tuple[float, str] | None:
     """Retourne (fraction, source_label) pour la croissance annuelle des loyers.
 
-    Meme logique de matching que vacancy_rate_estimate (satellite → RMR → sous-chaine → moyenne QC).
+    Matching via `_lookup` (ville → municipalité → RMR/AR), sinon mediane QC.
     """
     rates, qc_median = load_rent_growth()
     if not rates:
         return None
-    if city:
-        key = _strip_accents_lower(city)
-        hit = rates.get(key)
-        if hit:
-            year, val = hit
-            return val, f"SCHL {city} CAGR {RENT_CAGR_YEARS}a ({year}, {val*100:.1f}%)"
-        parent = SATELLITE_TO_CMA.get(key)
-        if parent and parent in rates:
-            year, val = rates[parent]
-            return val, f"SCHL {parent.title()} CAGR {RENT_CAGR_YEARS}a ({year}, RMR de {city})"
-        for ck, (year, val) in rates.items():
-            if ck in key or key in ck:
-                return val, f"SCHL {ck.title()} CAGR {RENT_CAGR_YEARS}a ({year}, ~{city})"
+    found = _lookup(city, rates)
+    if found:
+        where, (year, val) = found
+        return val, f"SCHL {where} CAGR {RENT_CAGR_YEARS}a ({year}, {val*100:.1f}%)"
     if qc_median is not None:
         latest_year = max(y for y, _ in rates.values())
         return qc_median, f"SCHL mediane QC CAGR {RENT_CAGR_YEARS}a ({latest_year})"
@@ -343,48 +424,24 @@ TURNOVER_RATES = {
 def turnover_rate_estimate(city: str | None) -> tuple[float, str]:
     """(fraction, label) — taux de roulement SCHL de la ville, de sa RMR, sinon
     la moyenne Québec 10 000+."""
-    key = _strip_accents_lower(city)
-    if key in TURNOVER_RATES:
-        return TURNOVER_RATES[key], f"SCHL {city} {TURNOVER_SOURCE_YEAR}"
-    parent = SATELLITE_TO_CMA.get(key)
-    if parent in TURNOVER_RATES:
-        return TURNOVER_RATES[parent], (
-            f"SCHL {parent.title()} {TURNOVER_SOURCE_YEAR} (RMR de {city})"
-        )
+    found = _lookup(city, TURNOVER_RATES)
+    if found:
+        where, val = found
+        return val, f"SCHL {where} {TURNOVER_SOURCE_YEAR}"
     return TURNOVER_QC, f"SCHL moyenne Québec {TURNOVER_SOURCE_YEAR}"
 
 
 def vacancy_rate_estimate(city: str | None) -> tuple[float, str] | None:
     """Retourne (taux_fraction, source_label) pour une ville.
 
-    Ordre de matching:
-      1. Match exact accents-strippes
-      2. Sous-chaine (ex "Saint-Hippolyte" → utilise "Saint-Jerome" si aucun match)
-         [pas implemente pour l'instant — retourne fallback provincial]
-      3. Fallback moyenne QC
-
-    Retourne None si aucune donnee disponible.
+    Matching via `_lookup` : ville brute, municipalité normalisée, puis sa
+    RMR/AR; sinon le taux SCHL Québec 10 000+.
     """
-    rates, qc_avg = load_rates()
-    if not rates:
-        return None
-    if city:
-        key = _strip_accents_lower(city)
-        hit = rates.get(key)
-        if hit:
-            year, val = hit
-            return val / 100.0, f"SCHL {city} {year}"
-        # Ville-satellite d'une RMR (Laval → Montréal, etc.)
-        parent = SATELLITE_TO_CMA.get(key)
-        if parent:
-            hit = rates.get(parent)
-            if hit:
-                year, val = hit
-                return val / 100.0, f"SCHL {parent.title()} {year} (RMR de {city})"
-        # Sous-chaine (fallback — capte des variantes de nom)
-        for ck, (year, val) in rates.items():
-            if ck in key or key in ck:
-                return val / 100.0, f"SCHL {ck.title()} {year} (~{city})"
+    rates, _ = load_rates()
+    found = _lookup(city, rates)
+    if found:
+        where, (year, val) = found
+        return val / 100.0, f"SCHL {where} {year}"
     # Repli provincial : le taux SCHL pondere Québec 10 000+, pas `qc_avg`
     # (moyenne NON ponderee de ~40 centres, tiree vers 1.7 % par les petites
     # villes a ~0-1 % alors que la SCHL publie 2.7 % pour 2025).

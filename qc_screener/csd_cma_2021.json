@@ -1,0 +1,1523 @@
+{
+ "source": "StatCan SAC, variante CGT 2021 (IMDB TVD=1348193)",
+ "csd": {
+  "2408023": {
+   "csd": "Sainte-Félicité",
+   "cma_code": "403",
+   "cma": "Matane",
+   "kind": "AR"
+  },
+  "2408030": {
+   "csd": "Saint-Adelme",
+   "cma_code": "403",
+   "cma": "Matane",
+   "kind": "AR"
+  },
+  "2408035": {
+   "csd": "Saint-René-de-Matane",
+   "cma_code": "403",
+   "cma": "Matane",
+   "kind": "AR"
+  },
+  "2408053": {
+   "csd": "Matane",
+   "cma_code": "403",
+   "cma": "Matane",
+   "kind": "AR"
+  },
+  "2408065": {
+   "csd": "Saint-Léandre",
+   "cma_code": "403",
+   "cma": "Matane",
+   "kind": "AR"
+  },
+  "2408073": {
+   "csd": "Saint-Ulric",
+   "cma_code": "403",
+   "cma": "Matane",
+   "kind": "AR"
+  },
+  "2410015": {
+   "csd": "Saint-Narcisse-de-Rimouski",
+   "cma_code": "404",
+   "cma": "Rimouski",
+   "kind": "AR"
+  },
+  "2410030": {
+   "csd": "Saint-Anaclet-de-Lessard",
+   "cma_code": "404",
+   "cma": "Rimouski",
+   "kind": "AR"
+  },
+  "2410043": {
+   "csd": "Rimouski",
+   "cma_code": "404",
+   "cma": "Rimouski",
+   "kind": "AR"
+  },
+  "2410060": {
+   "csd": "Saint-Valérien",
+   "cma_code": "404",
+   "cma": "Rimouski",
+   "kind": "AR"
+  },
+  "2412015": {
+   "csd": "Saint-Antonin",
+   "cma_code": "405",
+   "cma": "Rivière-du-Loup",
+   "kind": "AR"
+  },
+  "2412020": {
+   "csd": "Saint-Modeste",
+   "cma_code": "405",
+   "cma": "Rivière-du-Loup",
+   "kind": "AR"
+  },
+  "2412057": {
+   "csd": "Cacouna",
+   "cma_code": "405",
+   "cma": "Rivière-du-Loup",
+   "kind": "AR"
+  },
+  "2412065": {
+   "csd": "Saint-Arsène",
+   "cma_code": "405",
+   "cma": "Rivière-du-Loup",
+   "kind": "AR"
+  },
+  "2412072": {
+   "csd": "Rivière-du-Loup",
+   "cma_code": "405",
+   "cma": "Rivière-du-Loup",
+   "kind": "AR"
+  },
+  "2412080": {
+   "csd": "Notre-Dame-du-Portage",
+   "cma_code": "405",
+   "cma": "Rivière-du-Loup",
+   "kind": "AR"
+  },
+  "2419068": {
+   "csd": "Saint-Henri",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2419105": {
+   "csd": "Beaumont",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2420005": {
+   "csd": "Saint-François-de-l'Île-d'Orléans",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2420010": {
+   "csd": "Sainte-Famille-de-l'Île-d'Orléans",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2420015": {
+   "csd": "Saint-Jean-de-l'Île-d'Orléans",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2420020": {
+   "csd": "Saint-Laurent-de-l'Île-d'Orléans",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2420025": {
+   "csd": "Saint-Pierre-de-l'Île-d'Orléans",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2420030": {
+   "csd": "Sainte-Pétronille",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2421035": {
+   "csd": "Château-Richer",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2421040": {
+   "csd": "L'Ange-Gardien",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2421045": {
+   "csd": "Boischatel",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2422005": {
+   "csd": "Sainte-Catherine-de-la-Jacques-Cartier",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2422010": {
+   "csd": "Fossambault-sur-le-Lac",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2422015": {
+   "csd": "Lac-Saint-Joseph",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2422020": {
+   "csd": "Shannon",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2422025": {
+   "csd": "Saint-Gabriel-de-Valcartier",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2422030": {
+   "csd": "Lac-Delage",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2422035": {
+   "csd": "Stoneham-et-Tewkesbury",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2422040": {
+   "csd": "Lac-Beauport",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2422045": {
+   "csd": "Sainte-Brigitte-de-Laval",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2423015": {
+   "csd": "Notre-Dame-des-Anges",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2423027": {
+   "csd": "Québec",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2423057": {
+   "csd": "L'Ancienne-Lorette",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2423072": {
+   "csd": "Saint-Augustin-de-Desmaures",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2423802": {
+   "csd": "Wendake",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2425213": {
+   "csd": "Lévis",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2426030": {
+   "csd": "Sainte-Marie",
+   "cma_code": "423",
+   "cma": "Sainte-Marie",
+   "kind": "AR"
+  },
+  "2426070": {
+   "csd": "Saint-Lambert-de-Lauzon",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2429050": {
+   "csd": "Saint-René",
+   "cma_code": "428",
+   "cma": "Saint-Georges",
+   "kind": "AR"
+  },
+  "2429065": {
+   "csd": "Saint-Philibert",
+   "cma_code": "428",
+   "cma": "Saint-Georges",
+   "kind": "AR"
+  },
+  "2429073": {
+   "csd": "Saint-Georges",
+   "cma_code": "428",
+   "cma": "Saint-Georges",
+   "kind": "AR"
+  },
+  "2429125": {
+   "csd": "Saint-Simon-les-Mines",
+   "cma_code": "428",
+   "cma": "Saint-Georges",
+   "kind": "AR"
+  },
+  "2431045": {
+   "csd": "Saint-Joseph-de-Coleraine",
+   "cma_code": "430",
+   "cma": "Thetford Mines",
+   "kind": "AR"
+  },
+  "2431084": {
+   "csd": "Thetford Mines",
+   "cma_code": "430",
+   "cma": "Thetford Mines",
+   "kind": "AR"
+  },
+  "2431095": {
+   "csd": "Saint-Adrien-d'Irlande",
+   "cma_code": "430",
+   "cma": "Thetford Mines",
+   "kind": "AR"
+  },
+  "2433090": {
+   "csd": "Saint-Apollinaire",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2433095": {
+   "csd": "Saint-Antoine-de-Tilly",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2434007": {
+   "csd": "Neuville",
+   "cma_code": "421",
+   "cma": "Québec",
+   "kind": "RMR"
+  },
+  "2436033": {
+   "csd": "Shawinigan",
+   "cma_code": "444",
+   "cma": "Shawinigan",
+   "kind": "AR"
+  },
+  "2437067": {
+   "csd": "Trois-Rivières",
+   "cma_code": "442",
+   "cma": "Trois-Rivières",
+   "kind": "RMR"
+  },
+  "2437220": {
+   "csd": "Champlain",
+   "cma_code": "442",
+   "cma": "Trois-Rivières",
+   "kind": "RMR"
+  },
+  "2437225": {
+   "csd": "Saint-Luc-de-Vincennes",
+   "cma_code": "442",
+   "cma": "Trois-Rivières",
+   "kind": "RMR"
+  },
+  "2437230": {
+   "csd": "Saint-Maurice",
+   "cma_code": "442",
+   "cma": "Trois-Rivières",
+   "kind": "RMR"
+  },
+  "2438010": {
+   "csd": "Bécancour",
+   "cma_code": "442",
+   "cma": "Trois-Rivières",
+   "kind": "RMR"
+  },
+  "2438802": {
+   "csd": "Wôlinak",
+   "cma_code": "442",
+   "cma": "Trois-Rivières",
+   "kind": "RMR"
+  },
+  "2439030": {
+   "csd": "Chesterville",
+   "cma_code": "440",
+   "cma": "Victoriaville",
+   "kind": "AR"
+  },
+  "2439060": {
+   "csd": "Saint-Christophe-d'Arthabaska",
+   "cma_code": "440",
+   "cma": "Victoriaville",
+   "kind": "AR"
+  },
+  "2439062": {
+   "csd": "Victoriaville",
+   "cma_code": "440",
+   "cma": "Victoriaville",
+   "kind": "AR"
+  },
+  "2439135": {
+   "csd": "Saint-Valère",
+   "cma_code": "440",
+   "cma": "Victoriaville",
+   "kind": "AR"
+  },
+  "2441055": {
+   "csd": "Ascot Corner",
+   "cma_code": "433",
+   "cma": "Sherbrooke",
+   "kind": "RMR"
+  },
+  "2442005": {
+   "csd": "Stoke",
+   "cma_code": "433",
+   "cma": "Sherbrooke",
+   "kind": "RMR"
+  },
+  "2442025": {
+   "csd": "Saint-Denis-de-Brompton",
+   "cma_code": "433",
+   "cma": "Sherbrooke",
+   "kind": "RMR"
+  },
+  "2442095": {
+   "csd": "Val-Joli",
+   "cma_code": "433",
+   "cma": "Sherbrooke",
+   "kind": "RMR"
+  },
+  "2443027": {
+   "csd": "Sherbrooke",
+   "cma_code": "433",
+   "cma": "Sherbrooke",
+   "kind": "RMR"
+  },
+  "2444071": {
+   "csd": "Compton",
+   "cma_code": "433",
+   "cma": "Sherbrooke",
+   "kind": "RMR"
+  },
+  "2444080": {
+   "csd": "Waterville",
+   "cma_code": "433",
+   "cma": "Sherbrooke",
+   "kind": "RMR"
+  },
+  "2445050": {
+   "csd": "North Hatley",
+   "cma_code": "433",
+   "cma": "Sherbrooke",
+   "kind": "RMR"
+  },
+  "2445055": {
+   "csd": "Hatley",
+   "cma_code": "433",
+   "cma": "Sherbrooke",
+   "kind": "RMR"
+  },
+  "2445072": {
+   "csd": "Magog",
+   "cma_code": "433",
+   "cma": "Sherbrooke",
+   "kind": "RMR"
+  },
+  "2445115": {
+   "csd": "Orford",
+   "cma_code": "433",
+   "cma": "Sherbrooke",
+   "kind": "RMR"
+  },
+  "2446078": {
+   "csd": "Bromont",
+   "cma_code": "450",
+   "cma": "Granby",
+   "kind": "AR"
+  },
+  "2446080": {
+   "csd": "Cowansville",
+   "cma_code": "437",
+   "cma": "Cowansville",
+   "kind": "AR"
+  },
+  "2447010": {
+   "csd": "Saint-Alphonse-de-Granby",
+   "cma_code": "450",
+   "cma": "Granby",
+   "kind": "AR"
+  },
+  "2447017": {
+   "csd": "Granby",
+   "cma_code": "450",
+   "cma": "Granby",
+   "kind": "AR"
+  },
+  "2447047": {
+   "csd": "Roxton Pond",
+   "cma_code": "450",
+   "cma": "Granby",
+   "kind": "AR"
+  },
+  "2449020": {
+   "csd": "Lefebvre",
+   "cma_code": "447",
+   "cma": "Drummondville",
+   "kind": "RMR"
+  },
+  "2449025": {
+   "csd": "L'Avenir",
+   "cma_code": "447",
+   "cma": "Drummondville",
+   "kind": "RMR"
+  },
+  "2449030": {
+   "csd": "Saint-Lucien",
+   "cma_code": "447",
+   "cma": "Drummondville",
+   "kind": "RMR"
+  },
+  "2449040": {
+   "csd": "Wickham",
+   "cma_code": "447",
+   "cma": "Drummondville",
+   "kind": "RMR"
+  },
+  "2449048": {
+   "csd": "Saint-Germain-de-Grantham",
+   "cma_code": "447",
+   "cma": "Drummondville",
+   "kind": "RMR"
+  },
+  "2449058": {
+   "csd": "Drummondville",
+   "cma_code": "447",
+   "cma": "Drummondville",
+   "kind": "RMR"
+  },
+  "2449070": {
+   "csd": "Saint-Cyrille-de-Wendover",
+   "cma_code": "447",
+   "cma": "Drummondville",
+   "kind": "RMR"
+  },
+  "2449075": {
+   "csd": "Notre-Dame-du-Bon-Conseil",
+   "cma_code": "447",
+   "cma": "Drummondville",
+   "kind": "RMR"
+  },
+  "2449080": {
+   "csd": "Notre-Dame-du-Bon-Conseil",
+   "cma_code": "447",
+   "cma": "Drummondville",
+   "kind": "RMR"
+  },
+  "2449095": {
+   "csd": "Saint-Majorique-de-Grantham",
+   "cma_code": "447",
+   "cma": "Drummondville",
+   "kind": "RMR"
+  },
+  "2449100": {
+   "csd": "Saint-Edmond-de-Grantham",
+   "cma_code": "447",
+   "cma": "Drummondville",
+   "kind": "RMR"
+  },
+  "2449125": {
+   "csd": "Saint-Bonaventure",
+   "cma_code": "447",
+   "cma": "Drummondville",
+   "kind": "RMR"
+  },
+  "2451020": {
+   "csd": "Yamachiche",
+   "cma_code": "442",
+   "cma": "Trois-Rivières",
+   "kind": "RMR"
+  },
+  "2452007": {
+   "csd": "Lavaltrie",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2453025": {
+   "csd": "Sainte-Victoire-de-Sorel",
+   "cma_code": "454",
+   "cma": "Sorel-Tracy",
+   "kind": "AR"
+  },
+  "2453050": {
+   "csd": "Saint-Joseph-de-Sorel",
+   "cma_code": "454",
+   "cma": "Sorel-Tracy",
+   "kind": "AR"
+  },
+  "2453052": {
+   "csd": "Sorel-Tracy",
+   "cma_code": "454",
+   "cma": "Sorel-Tracy",
+   "kind": "AR"
+  },
+  "2453065": {
+   "csd": "Sainte-Anne-de-Sorel",
+   "cma_code": "454",
+   "cma": "Sorel-Tracy",
+   "kind": "AR"
+  },
+  "2454048": {
+   "csd": "Saint-Hyacinthe",
+   "cma_code": "452",
+   "cma": "Saint-Hyacinthe",
+   "kind": "AR"
+  },
+  "2454060": {
+   "csd": "Saint-Dominique",
+   "cma_code": "452",
+   "cma": "Saint-Hyacinthe",
+   "kind": "AR"
+  },
+  "2455015": {
+   "csd": "Saint-Paul-d'Abbotsford",
+   "cma_code": "450",
+   "cma": "Granby",
+   "kind": "AR"
+  },
+  "2455057": {
+   "csd": "Richelieu",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2455065": {
+   "csd": "Saint-Mathias-sur-Richelieu",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2456083": {
+   "csd": "Saint-Jean-sur-Richelieu",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2457005": {
+   "csd": "Chambly",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2457010": {
+   "csd": "Carignan",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2457020": {
+   "csd": "Saint-Basile-le-Grand",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2457025": {
+   "csd": "McMasterville",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2457030": {
+   "csd": "Otterburn Park",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2457035": {
+   "csd": "Mont-Saint-Hilaire",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2457040": {
+   "csd": "Beloeil",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2457045": {
+   "csd": "Saint-Mathieu-de-Beloeil",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2458007": {
+   "csd": "Brossard",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2458012": {
+   "csd": "Saint-Lambert",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2458033": {
+   "csd": "Boucherville",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2458037": {
+   "csd": "Saint-Bruno-de-Montarville",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2458227": {
+   "csd": "Longueuil",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2459010": {
+   "csd": "Sainte-Julie",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2459015": {
+   "csd": "Saint-Amable",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2459020": {
+   "csd": "Varennes",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2459025": {
+   "csd": "Verchères",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2460005": {
+   "csd": "Charlemagne",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2460013": {
+   "csd": "Repentigny",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2460020": {
+   "csd": "Saint-Sulpice",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2460028": {
+   "csd": "L'Assomption",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2460037": {
+   "csd": "L'Épiphanie",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2461005": {
+   "csd": "Saint-Paul",
+   "cma_code": "456",
+   "cma": "Joliette",
+   "kind": "AR"
+  },
+  "2461025": {
+   "csd": "Joliette",
+   "cma_code": "456",
+   "cma": "Joliette",
+   "kind": "AR"
+  },
+  "2461030": {
+   "csd": "Notre-Dame-des-Prairies",
+   "cma_code": "456",
+   "cma": "Joliette",
+   "kind": "AR"
+  },
+  "2461035": {
+   "csd": "Saint-Charles-Borromée",
+   "cma_code": "456",
+   "cma": "Joliette",
+   "kind": "AR"
+  },
+  "2463035": {
+   "csd": "Saint-Roch-de-l'Achigan",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2463048": {
+   "csd": "Saint-Lin--Laurentides",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2464008": {
+   "csd": "Terrebonne",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2464015": {
+   "csd": "Mascouche",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2465005": {
+   "csd": "Laval",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466007": {
+   "csd": "Montréal-Est",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466023": {
+   "csd": "Montréal",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466032": {
+   "csd": "Westmount",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466047": {
+   "csd": "Montréal-Ouest",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466058": {
+   "csd": "Côte-Saint-Luc",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466062": {
+   "csd": "Hampstead",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466072": {
+   "csd": "Mont-Royal",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466087": {
+   "csd": "Dorval",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466092": {
+   "csd": "L'Île-Dorval",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466097": {
+   "csd": "Pointe-Claire",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466102": {
+   "csd": "Kirkland",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466107": {
+   "csd": "Beaconsfield",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466112": {
+   "csd": "Baie-D'Urfé",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466117": {
+   "csd": "Sainte-Anne-de-Bellevue",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466127": {
+   "csd": "Senneville",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2466142": {
+   "csd": "Dollard-Des Ormeaux",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2467005": {
+   "csd": "Saint-Mathieu",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2467010": {
+   "csd": "Saint-Philippe",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2467015": {
+   "csd": "La Prairie",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2467020": {
+   "csd": "Candiac",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2467025": {
+   "csd": "Delson",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2467030": {
+   "csd": "Sainte-Catherine",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2467035": {
+   "csd": "Saint-Constant",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2467040": {
+   "csd": "Saint-Isidore",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2467045": {
+   "csd": "Mercier",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2467050": {
+   "csd": "Châteauguay",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2467055": {
+   "csd": "Léry",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2467802": {
+   "csd": "Kahnawake",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2470022": {
+   "csd": "Beauharnois",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2470052": {
+   "csd": "Salaberry-de-Valleyfield",
+   "cma_code": "465",
+   "cma": "Salaberry-de-Valleyfield",
+   "kind": "AR"
+  },
+  "2471025": {
+   "csd": "Saint-Zotique",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471033": {
+   "csd": "Les Coteaux",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471040": {
+   "csd": "Coteau-du-Lac",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471050": {
+   "csd": "Les Cèdres",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471055": {
+   "csd": "Pointe-des-Cascades",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471060": {
+   "csd": "L'Île-Perrot",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471065": {
+   "csd": "Notre-Dame-de-l'Île-Perrot",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471070": {
+   "csd": "Pincourt",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471075": {
+   "csd": "Terrasse-Vaudreuil",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471083": {
+   "csd": "Vaudreuil-Dorion",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471090": {
+   "csd": "Vaudreuil-sur-le-Lac",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471095": {
+   "csd": "L'Île-Cadieux",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471100": {
+   "csd": "Hudson",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2471105": {
+   "csd": "Saint-Lazare",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2472005": {
+   "csd": "Saint-Eustache",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2472010": {
+   "csd": "Deux-Montagnes",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2472015": {
+   "csd": "Sainte-Marthe-sur-le-Lac",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2472020": {
+   "csd": "Pointe-Calumet",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2472025": {
+   "csd": "Saint-Joseph-du-Lac",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2472032": {
+   "csd": "Oka",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2472043": {
+   "csd": "Saint-Placide",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2472802": {
+   "csd": "Kanesatake",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2473005": {
+   "csd": "Boisbriand",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2473010": {
+   "csd": "Sainte-Thérèse",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2473015": {
+   "csd": "Blainville",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2473020": {
+   "csd": "Rosemère",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2473025": {
+   "csd": "Lorraine",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2473030": {
+   "csd": "Bois-des-Filion",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2473035": {
+   "csd": "Sainte-Anne-des-Plaines",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2474005": {
+   "csd": "Mirabel",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2475005": {
+   "csd": "Saint-Colomban",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2475017": {
+   "csd": "Saint-Jérôme",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2476020": {
+   "csd": "Lachute",
+   "cma_code": "468",
+   "cma": "Lachute",
+   "kind": "AR"
+  },
+  "2476025": {
+   "csd": "Gore",
+   "cma_code": "462",
+   "cma": "Montréal",
+   "kind": "RMR"
+  },
+  "2478005": {
+   "csd": "Val-Morin",
+   "cma_code": "467",
+   "cma": "Sainte-Agathe-des-Monts",
+   "kind": "AR"
+  },
+  "2478010": {
+   "csd": "Val-David",
+   "cma_code": "467",
+   "cma": "Sainte-Agathe-des-Monts",
+   "kind": "AR"
+  },
+  "2478032": {
+   "csd": "Sainte-Agathe-des-Monts",
+   "cma_code": "467",
+   "cma": "Sainte-Agathe-des-Monts",
+   "kind": "AR"
+  },
+  "2480050": {
+   "csd": "Thurso",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2480055": {
+   "csd": "Lochaber",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2480060": {
+   "csd": "Lochaber-Partie-Ouest",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2480065": {
+   "csd": "Mayo",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2480085": {
+   "csd": "Mulgrave-et-Derry",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2480140": {
+   "csd": "Val-des-Bois",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2480145": {
+   "csd": "Bowman",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2481017": {
+   "csd": "Gatineau",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2482005": {
+   "csd": "L'Ange-Gardien",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2482010": {
+   "csd": "Notre-Dame-de-la-Salette",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2482015": {
+   "csd": "Val-des-Monts",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2482020": {
+   "csd": "Cantley",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2482025": {
+   "csd": "Chelsea",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2482030": {
+   "csd": "Pontiac",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2482035": {
+   "csd": "La Pêche",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2483005": {
+   "csd": "Denholm",
+   "cma_code": "505",
+   "cma": "Ottawa - Gatineau",
+   "kind": "RMR"
+  },
+  "2486042": {
+   "csd": "Rouyn-Noranda",
+   "cma_code": "485",
+   "cma": "Rouyn-Noranda",
+   "kind": "AR"
+  },
+  "2488040": {
+   "csd": "Saint-Marc-de-Figuery",
+   "cma_code": "481",
+   "cma": "Amos",
+   "kind": "AR"
+  },
+  "2488050": {
+   "csd": "Saint-Mathieu-d'Harricana",
+   "cma_code": "481",
+   "cma": "Amos",
+   "kind": "AR"
+  },
+  "2488055": {
+   "csd": "Amos",
+   "cma_code": "481",
+   "cma": "Amos",
+   "kind": "AR"
+  },
+  "2488060": {
+   "csd": "Saint-Félix-de-Dalquier",
+   "cma_code": "481",
+   "cma": "Amos",
+   "kind": "AR"
+  },
+  "2488065": {
+   "csd": "Saint-Dominique-du-Rosaire",
+   "cma_code": "481",
+   "cma": "Amos",
+   "kind": "AR"
+  },
+  "2488070": {
+   "csd": "Berry",
+   "cma_code": "481",
+   "cma": "Amos",
+   "kind": "AR"
+  },
+  "2488075": {
+   "csd": "Trécesson",
+   "cma_code": "481",
+   "cma": "Amos",
+   "kind": "AR"
+  },
+  "2488085": {
+   "csd": "Sainte-Gertrude-Manneville",
+   "cma_code": "481",
+   "cma": "Amos",
+   "kind": "AR"
+  },
+  "2488802": {
+   "csd": "Pikogan",
+   "cma_code": "481",
+   "cma": "Amos",
+   "kind": "AR"
+  },
+  "2489008": {
+   "csd": "Val-d'Or",
+   "cma_code": "480",
+   "cma": "Val-d'Or",
+   "kind": "AR"
+  },
+  "2489804": {
+   "csd": "Lac Simon",
+   "cma_code": "480",
+   "cma": "Val-d'Or",
+   "kind": "AR"
+  },
+  "2492015": {
+   "csd": "Sainte-Jeanne-d'Arc",
+   "cma_code": "411",
+   "cma": "Dolbeau-Mistassini",
+   "kind": "AR"
+  },
+  "2492022": {
+   "csd": "Dolbeau-Mistassini",
+   "cma_code": "411",
+   "cma": "Dolbeau-Mistassini",
+   "kind": "AR"
+  },
+  "2492065": {
+   "csd": "Saint-Eugène-d'Argentenay",
+   "cma_code": "411",
+   "cma": "Dolbeau-Mistassini",
+   "kind": "AR"
+  },
+  "2493042": {
+   "csd": "Alma",
+   "cma_code": "410",
+   "cma": "Alma",
+   "kind": "AR"
+  },
+  "2494068": {
+   "csd": "Saguenay",
+   "cma_code": "408",
+   "cma": "Saguenay",
+   "kind": "RMR"
+  },
+  "2494220": {
+   "csd": "Ferland-et-Boilleau",
+   "cma_code": "408",
+   "cma": "Saguenay",
+   "kind": "RMR"
+  },
+  "2494225": {
+   "csd": "Saint-Félix-d'Otis",
+   "cma_code": "408",
+   "cma": "Saguenay",
+   "kind": "RMR"
+  },
+  "2494230": {
+   "csd": "Sainte-Rose-du-Nord",
+   "cma_code": "408",
+   "cma": "Saguenay",
+   "kind": "RMR"
+  },
+  "2494235": {
+   "csd": "Saint-Fulgence",
+   "cma_code": "408",
+   "cma": "Saguenay",
+   "kind": "RMR"
+  },
+  "2494240": {
+   "csd": "Saint-Honoré",
+   "cma_code": "408",
+   "cma": "Saguenay",
+   "kind": "RMR"
+  },
+  "2494245": {
+   "csd": "Saint-David-de-Falardeau",
+   "cma_code": "408",
+   "cma": "Saguenay",
+   "kind": "RMR"
+  },
+  "2494250": {
+   "csd": "Bégin",
+   "cma_code": "408",
+   "cma": "Saguenay",
+   "kind": "RMR"
+  },
+  "2494260": {
+   "csd": "Saint-Charles-de-Bourget",
+   "cma_code": "408",
+   "cma": "Saguenay",
+   "kind": "RMR"
+  },
+  "2494265": {
+   "csd": "Larouche",
+   "cma_code": "408",
+   "cma": "Saguenay",
+   "kind": "RMR"
+  },
+  "2496020": {
+   "csd": "Baie-Comeau",
+   "cma_code": "406",
+   "cma": "Baie-Comeau",
+   "kind": "AR"
+  },
+  "2496025": {
+   "csd": "Pointe-Lebel",
+   "cma_code": "406",
+   "cma": "Baie-Comeau",
+   "kind": "AR"
+  },
+  "2496030": {
+   "csd": "Pointe-aux-Outardes",
+   "cma_code": "406",
+   "cma": "Baie-Comeau",
+   "kind": "AR"
+  },
+  "2496035": {
+   "csd": "Chute-aux-Outardes",
+   "cma_code": "406",
+   "cma": "Baie-Comeau",
+   "kind": "AR"
+  },
+  "2496040": {
+   "csd": "Ragueneau",
+   "cma_code": "406",
+   "cma": "Baie-Comeau",
+   "kind": "AR"
+  },
+  "2497007": {
+   "csd": "Sept-Îles",
+   "cma_code": "412",
+   "cma": "Sept-Îles",
+   "kind": "AR"
+  },
+  "2497802": {
+   "csd": "Uashat 27",
+   "cma_code": "412",
+   "cma": "Sept-Îles",
+   "kind": "AR"
+  },
+  "2497804": {
+   "csd": "Maliotenam",
+   "cma_code": "412",
+   "cma": "Sept-Îles",
+   "kind": "AR"
+  }
+ }
+}
