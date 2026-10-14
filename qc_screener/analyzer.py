@@ -19,11 +19,10 @@ _FIN = LepineCriteria()  # financement de reference (source unique)
 # seulement quand ces charges montent plus vite que ce taux — ignores ici
 # (la projection fait croitre les depenses a ~2 %). A mettre a jour chaque annee.
 TAL_BASE_RATE = 0.031
-# Part du parc relouee chaque annee (roulement). Ordre de grandeur des taux de
-# roulement SCHL des RMR quebecoises ces dernieres annees (~10-15 %, en baisse
-# avec le marche serre) — valeur de memoire, a valider contre l'Enquete sur
-# les logements locatifs. 12 % ≈ 1 logement sur 8 par an.
-DEFAULT_TURNOVER_RATE = 0.12
+# Part du parc relouee chaque annee (roulement), repli quand la ville n'a pas
+# de taux propre (`schl.turnover_rate_estimate`) : SCHL oct. 2025, Québec
+# 10 000+ = 10.4 % (Montréal 9.4, Québec 13.0, Sherbrooke 12.0).
+DEFAULT_TURNOVER_RATE = 0.104
 # Immeubles de 5 ans ou moins : pas de fixation TAL (si mentionne au bail).
 TAL_EXEMPT_MAX_AGE = 5
 

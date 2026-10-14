@@ -314,6 +314,43 @@ def projection_rent_growth_estimate(city: str | None) -> tuple[float, str]:
     )
 
 
+# Taux de roulement (part des logements relouee dans l'annee), Enquete sur les
+# logements locatifs SCHL oct. 2025, tableau 3.1.6 « Private Row and Apartment
+# Turnover Rates, Total » du classeur rmr-quebec-2025-en.xlsx (Rental Market
+# Report data tables). Seuls les centres de qualite a/b/c sont retenus (d =
+# « use with caution », ** = supprime) → repli provincial. Pas d'equivalent
+# StatCan/WDS : instantane a remettre a jour chaque annee avec le rapport.
+TURNOVER_SOURCE_YEAR = 2025
+TURNOVER_QC = 0.104   # Québec 10 000+ (tableau 1.0, appartements), 2024 : 11.6 %
+TURNOVER_RATES = {
+    "montreal": 0.094, "quebec": 0.130, "sherbrooke": 0.120,
+    "trois-rivieres": 0.102, "saguenay": 0.124, "drummondville": 0.109,
+    "granby": 0.084, "joliette": 0.134, "rimouski": 0.121,
+    "saint-hyacinthe": 0.123, "shawinigan": 0.087, "victoriaville": 0.123,
+    "alma": 0.110, "cowansville": 0.126, "dolbeau-mistassini": 0.123,
+    "lachute": 0.175, "matane": 0.097, "riviere-du-loup": 0.106,
+    "rouyn-noranda": 0.095, "sainte-agathe-des-monts": 0.085,
+    "saint-georges": 0.122, "sainte-marie": 0.100, "sorel-tracy": 0.071,
+    "thetford mines": 0.150, "val-d'or": 0.105, "farnham": 0.097,
+    "gaspe": 0.151, "montmagny": 0.129, "marieville": 0.071,
+    "sainte-adele": 0.088,
+}
+
+
+def turnover_rate_estimate(city: str | None) -> tuple[float, str]:
+    """(fraction, label) — taux de roulement SCHL de la ville, de sa RMR, sinon
+    la moyenne Québec 10 000+."""
+    key = _strip_accents_lower(city)
+    if key in TURNOVER_RATES:
+        return TURNOVER_RATES[key], f"SCHL {city} {TURNOVER_SOURCE_YEAR}"
+    parent = SATELLITE_TO_CMA.get(key)
+    if parent in TURNOVER_RATES:
+        return TURNOVER_RATES[parent], (
+            f"SCHL {parent.title()} {TURNOVER_SOURCE_YEAR} (RMR de {city})"
+        )
+    return TURNOVER_QC, f"SCHL moyenne Québec {TURNOVER_SOURCE_YEAR}"
+
+
 def vacancy_rate_estimate(city: str | None) -> tuple[float, str] | None:
     """Retourne (taux_fraction, source_label) pour une ville.
 

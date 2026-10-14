@@ -7,7 +7,7 @@ from rich.table import Table
 
 from . import centris, duproprio, kijiji, llm_extract, logisquebec, market, notify as notify_mod, proprio_direct, registre_foncier, regions as regions_mod, schl, storage, twins, valuation
 from .analyzer import (
-    DEFAULT_TURNOVER_RATE, TAL_BASE_RATE, DealInputs, analyze, estimate_expense_ratio,
+    TAL_BASE_RATE, DealInputs, analyze, estimate_expense_ratio,
     is_tal_exempt,
 )
 from .config import LepineCriteria, LocationFilter, NotifyConfig
@@ -530,8 +530,8 @@ def analyze_deal(
     expenses: float = typer.Option(0.0, help="Depenses annuelles (defaut: 40% des revenus)"),
     capex: float = typer.Option(0.0, help="Renos initiales avant stabilisation"),
     turnover: float = typer.Option(
-        DEFAULT_TURNOVER_RATE * 100, min=0, max=100,
-        help="Roulement des locataires %/an: part du parc relouee au loyer du marche chaque annee (100 = tout au marche des l'an 1).",
+        -1.0, max=100,
+        help="Roulement des locataires %/an: part du parc relouee au loyer du marche chaque annee (100 = tout au marche des l'an 1). -1 = auto (SCHL par ville).",
     ),
     tal_growth: float = typer.Option(
         TAL_BASE_RATE * 100,
@@ -643,6 +643,11 @@ def analyze_deal(
     else:
         rent_growth_frac, rent_growth_source = schl.projection_rent_growth_estimate(listing.city)
 
+    if turnover >= 0:
+        turnover_frac, turnover_source = turnover / 100, f"override CLI ({turnover:.1f}%)"
+    else:
+        turnover_frac, turnover_source = schl.turnover_rate_estimate(listing.city)
+
     # Ratio depenses/revenus (Lepine tiere + ajustement age) — override CLI si fourni.
     if expense_ratio >= 0:
         expense_ratio_frac = expense_ratio / 100
@@ -673,7 +678,7 @@ def analyze_deal(
             if stabilized_revenue and listing.annual_gross_revenue
             and stabilized_revenue > listing.annual_gross_revenue else None
         ),
-        turnover_rate=turnover / 100,
+        turnover_rate=turnover_frac,
         in_place_rent_growth=tal_growth / 100,
         tal_exempt=is_tal_exempt(listing.year_built, datetime.now().year),
     )
@@ -712,7 +717,7 @@ def analyze_deal(
         + (f"\nBaux en place:   {rent_growth_frac*100:>+5.2f} %/an  [dim](immeuble <= 5 ans: exempte de la fixation TAL)[/dim]"
            if inputs.tal_exempt else
            f"\nBaux en place:   {inputs.in_place_rent_growth*100:>+5.2f} %/an  [dim](taux de base TAL)[/dim]")
-        + f"\nRoulement:       {inputs.turnover_rate*100:>5.1f} %/an  [dim](logements reloues au marche"
+        + f"\nRoulement:       {inputs.turnover_rate*100:>5.1f} %/an  [dim]({turnover_source}"
         + (f"; annonce {inputs.in_place_revenue:,.0f} $ -> marche)[/dim]" if inputs.in_place_revenue else ")[/dim]")
         + f"\nDep./Revenus:    {expense_ratio_frac*100:>+5.2f} %    [dim]({expense_ratio_source})[/dim]"
     )

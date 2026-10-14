@@ -18,7 +18,7 @@ import plotly.express as px
 import streamlit as st
 
 from qc_screener.analyzer import (
-    DEFAULT_TURNOVER_RATE, TAL_BASE_RATE, DealInputs, analyze, estimate_expense_ratio,
+    TAL_BASE_RATE, DealInputs, analyze, estimate_expense_ratio,
     is_tal_exempt, sensitivity, stabilized_noi,
 )
 from qc_screener.cities import normalize_city
@@ -1222,9 +1222,10 @@ with tab_analyse:
                 if tal_exempt else
                 f"📊 Taux de base TAL 2026 : {TAL_BASE_RATE*100:.1f} %"
             )
+            turnover_default, turnover_source = schl.turnover_rate_estimate(listing_city)
             turnover_slider = hp6.slider(
-                "Roulement des locataires (%/an)", 0, 100, int(DEFAULT_TURNOVER_RATE * 100),
-                step=1, key=f"turnover_{k}",
+                "Roulement des locataires (%/an)", 0.0, 100.0,
+                round(turnover_default * 100, 1), step=0.5, key=f"turnover_{k}",
                 help="Part des logements reloués chaque année, au loyer du marché. "
                      "100 % = tout au marché dès l'an 1 (ancien calcul).",
             )
@@ -1241,7 +1242,7 @@ with tab_analyse:
                 f"({(stabilized_revenue / in_place_rev - 1) * 100:+.0f} %) : l'écart se "
                 "comble au fil du roulement."
                 if in_place_rev else
-                "📊 Défaut ≈ taux de roulement SCHL récents au Québec (à valider)."
+                f"📊 {turnover_source}"
             )
 
         appr_frac = appr_slider / 100

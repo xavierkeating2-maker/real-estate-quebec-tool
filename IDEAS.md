@@ -27,8 +27,11 @@ Measured 2026-09-21: extraction costs **~$0.00274/call** on Haiku 4.5, and **pro
 - **Value-add / rent-reset floor in the screen** *(filed 2026-09-15)*
   Lépine permits value-add plays (buy sub-market rents, reset on turnover). The screen is static-revenue; a listing with high `rent_reset_potential` (LLM-extracted) but a cap just under the floor could be worth surfacing on projected stabilized rents, not current. The phased-reset half now exists in the analyzer (`rent_reset_years`, Done 2026-10-12); the screen itself is still static. Would let the cap floor "see" upside.
 
-- **Turnover rate default is from memory** *(filed 2026-10-13)*
-  `analyzer.DEFAULT_TURNOVER_RATE = 0.12` (≈ SCHL turnover rates in Quebec CMAs, ~10-15% recently) was not checked against data. SCHL's Rental Market Survey publishes turnover by CMA; pull it (StatCan/SCHL table) and default per city like vacancy. Also `TAL_BASE_RATE` (3.1% for 2026) needs a yearly update each January.
+- **Yearly refresh of the rent-rule constants** *(filed 2026-10-13)*
+  `analyzer.TAL_BASE_RATE` (3.1% for 2026) changes every January; `schl.TURNOVER_RATES` is a hand-copied snapshot of CMHC's Oct 2025 Rental Market Report table 3.1.6 (no StatCan/WDS equivalent), new edition each winter at cmhc-schl.gc.ca → Rental market report data tables (`rmr-quebec-YYYY-en.xlsx`).
+
+- **`schl.SATELLITE_TO_CMA` misses suburbs** *(filed 2026-10-13)*
+  Sainte-Thérèse (and likely Rosemère, Boisbriand, Lorraine, other North Shore and South Shore towns) aren't mapped to the Montréal CMA, so their vacancy, rent growth and turnover fall back to the provincial figures. Could be generated from StatCan's CMA → CSD concordance instead of a hand list.
 
 ### New tools / sources
 
@@ -54,6 +57,9 @@ Measured 2026-09-21: extraction costs **~$0.00274/call** on Haiku 4.5, and **pro
 ## ✅ Done
 
 ### 2026-10-13
+
+- **Turnover default validated against CMHC data** *(filed + done 2026-10-13)*
+  CMHC Rental Market Report data tables, Oct 2025 (`rmr-quebec-2025-en.xlsx` table 3.1.6, `rmr-canada-2025-en.xlsx` tables 1.0/6.2): Québec 10,000+ turnover **10.4%** (2024: 11.6%); Montréal 9.4, Québec 13.0, Sherbrooke 12.0, Trois-Rivières 10.2, Saguenay 12.4; small centres mostly 7-15%. The guessed 12% default was high: now 10.4%, with per-city rates (`schl.turnover_rate_estimate`, centres of quality a-c, CMA suburbs inherit their CMA). CLI `--turnover` defaults to auto. Same-building rent premium of turnover over non-turnover units, 2-bedroom (table 6.2): Québec 10,000+ mean 13.3% (quality d), median 6.7%, Q3 20%; Montréal median 9.7%; Québec CMA mean 9.3%, median 5.5% — a useful sanity range for the market-vs-listed revenue gap.
 
 - **Rent growth split: TAL-bound in-place leases vs market rents** *(filed 2026-10-12, done 2026-10-13)*
   The projection compounded the SCHL 3-year CAGR (+8.5%/yr QC, 9-12% in the big CMAs) on all revenue for 10 years. Now (`analyzer._revenue`) a turnover model: each year `turnover_rate` (default 12%) of units is re-let at the market rent, the rest grow at the TAL base rate (`TAL_BASE_RATE` 3.1%, 2026); re-let units become in-place leases again. Buildings 5 years old or newer are exempt (in-place follows market). Market-rent growth = SCHL CAGR shrunk 50/50 toward a 3.5% long-run anchor (`schl.projection_rent_growth_estimate`; anchor from the same SCHL table: 30-yr 2-bedroom CAGR 3.1-3.4% across QC CMAs). Replaces the linear `rent_reset_years` ramp. Analyseur: sliders for market growth, in-place (TAL) growth and turnover; CLI `--turnover`, `--tal-growth`. Turnover 100% + old growth reproduces the old numbers exactly. 22564119 at 42k stabilized: IRR 26.2% → 18.0%; year-1 revenue now starts near the in-place rents instead of jumping to market.
