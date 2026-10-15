@@ -28,6 +28,9 @@ _CANONICAL: dict[str, str] = {
     "repentigny": "Repentigny",
     "terrebonne": "Terrebonne",
     "brossard": "Brossard",
+    # Slug Centris avec suffixe de région (≠ Saint-Lambert-de-Lauzon) : clé
+    # exacte seulement, une clé « saint-lambert » capterait l'autre par sous-mot.
+    "saint-lambert-monteregie": "Saint-Lambert",
     "boucherville": "Boucherville",
     "blainville": "Blainville",
     "granby": "Granby",
