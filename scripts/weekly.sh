@@ -18,11 +18,11 @@
 set -uo pipefail
 
 # Keep the Mac awake for the run so idle sleep can't freeze a fetch mid-flight
-# (same rationale + caveats as nightly.sh: caffeinate blocks *idle* sleep only;
-# a closed lid still sleeps unless clamshell — leave it plugged in, lid open).
+# (same rationale + caveats as nightly.sh: -s is needed to hold a DarkWake on
+# AC power; a closed lid still sleeps unless clamshell).
 if [ -z "${QCS_CAFFEINATED:-}" ] && command -v caffeinate >/dev/null 2>&1; then
     export QCS_CAFFEINATED=1
-    exec caffeinate -i "$0" "$@"
+    exec caffeinate -s -i "$0" "$@"
 fi
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
