@@ -118,7 +118,14 @@ def with_cached_extraction(listing: "Listing") -> "Listing":
     if not extracted:
         return listing
     merged = apply_to_listing(listing.model_dump(mode="json"), extracted)
-    return type(listing).model_validate(merged)
+    try:
+        return type(listing).model_validate(merged)
+    except ValueError as e:
+        # Extraction malformee : on garde l'annonce telle que parsee plutot que
+        # de perdre l'annonce (et, au crawl, le reste de la source).
+        print(f"[llm_extract] extraction en cache ignoree pour "
+              f"{listing.source}/{listing.source_id}: {e.__class__.__name__}")
+        return listing
 
 
 def extract(description: str, units_hint: int | None = None,
@@ -177,15 +184,27 @@ def apply_to_listing(listing_payload: dict, extracted: dict) -> dict:
     listing_payload["per_unit_rents"] = [
         float(r) for r in (extracted.get("per_unit_rents") or []) if r is not None
     ]
-    listing_payload["per_unit_sizes"] = list(extracted.get("per_unit_sizes") or [])
-    listing_payload["renovations_done"] = list(extracted.get("renovations_done") or [])
-    listing_payload["renovations_needed"] = list(extracted.get("renovations_needed") or [])
+    # Idem pour les tailles : un null (taille illisible) faisait echouer la
+    # validation du Listing et, au crawl, interrompait toute la source.
+    listing_payload["per_unit_sizes"] = [
+        str(x) for x in (extracted.get("per_unit_sizes") or []) if x is not None
+    ]
+    listing_payload["renovations_done"] = [
+        str(x) for x in (extracted.get("renovations_done") or []) if x is not None
+    ]
+    listing_payload["renovations_needed"] = [
+        str(x) for x in (extracted.get("renovations_needed") or []) if x is not None
+    ]
     listing_payload["units_occupied"] = extracted.get("units_occupied")
-    listing_payload["vacant_unit_notes"] = list(extracted.get("vacant_unit_notes") or [])
+    listing_payload["vacant_unit_notes"] = [
+        str(x) for x in (extracted.get("vacant_unit_notes") or []) if x is not None
+    ]
     listing_payload["seller_motivation"] = extracted.get("seller_motivation")
     listing_payload["rent_reset_potential"] = extracted.get("rent_reset_potential")
     listing_payload["revenue_basis"] = extracted.get("revenue_basis")
-    listing_payload["deal_flags"] = list(extracted.get("deal_flags") or [])
+    listing_payload["deal_flags"] = [
+        str(x) for x in (extracted.get("deal_flags") or []) if x is not None
+    ]
     listing_payload["extraction_confidence"] = extracted.get("confidence")
     listing_payload["extracted_at"] = datetime.now(timezone.utc).isoformat()
     # Si l'annonce ne disait pas de revenue, prend l'extraction — MAIS jamais

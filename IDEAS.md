@@ -50,6 +50,11 @@ Measured 2026-09-21: extraction costs **~$0.00274/call** on Haiku 4.5, and **pro
 
 ## ✅ Done
 
+### 2026-10-17
+
+- **Nightly: one bad LLM extraction aborted all of DuProprio** *(filed + done 2026-10-17)*
+  The 2026-10-17 crawl stopped after 62 DuProprio listings: the cached extraction of 1141884 had `null` entries in `per_unit_sizes`, and re-applying it raised a validation error that escaped the per-source loop. `extract` had already written that invalid payload (no validation on write), so the listing was also silently missing from Streamlit. Fixes: `apply_to_listing` drops `null`s from every LLM list (as it already did for rents); `with_cached_extraction` keeps the parsed listing if the merge is invalid; the crawl skips a failing listing instead of the rest of the source; `extract` validates before writing. Repaired the one bad row (backup `data/screener.db.bak-20261017-nulls`). Also confirmed: `caffeinate -s` fixed the sleep issue — nightlies on 10-15/16/17 started at 03:00 and finished ~04:15.
+
 ### 2026-10-13
 
 - **City → SCHL centre matching (suburbs, boroughs, sectors)** *(filed + done 2026-10-13)*

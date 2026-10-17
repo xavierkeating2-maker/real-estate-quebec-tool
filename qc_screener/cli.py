@@ -71,9 +71,16 @@ def crawl(
         # autres de crawler. Les annonces deja upsertees avant l'echec restent.
         try:
             for listing in mod.crawl_listings(max_pages=pages, region=region):
-                # Sans ceci, l'upsert efface les champs LLM a chaque crawl.
-                listing = llm_extract.with_cached_extraction(listing)
-                storage.upsert_listing(conn, listing)
+                # Une annonce problematique (donnee inattendue) est sautee :
+                # elle ne doit pas interrompre le reste de la source.
+                try:
+                    # Sans ceci, l'upsert efface les champs LLM a chaque crawl.
+                    listing = llm_extract.with_cached_extraction(listing)
+                    storage.upsert_listing(conn, listing)
+                except Exception as e:
+                    console.print(f"[yellow]{src}/{listing.source_id} saute: "
+                                  f"{e.__class__.__name__}: {str(e)[:120]}[/yellow]")
+                    continue
                 count += 1
                 console.print(f"[green]ok[/green] {src}/{listing.source_id}  "
                               f"{(listing.title or '')[:70]}")
@@ -477,6 +484,9 @@ def extract(
                 err += 1
                 continue
             merged = llm_extract.apply_to_listing(data, extracted)
+            # Valider avant d'ecrire : un payload invalide en base est ignore
+            # en silence par Streamlit et faisait planter le crawl suivant.
+            merged = Listing.model_validate(merged).model_dump(mode="json")
             conn.execute(
                 "UPDATE listings SET payload=? WHERE source=? AND source_id=?",
                 (json_mod.dumps(merged), src, sid),
