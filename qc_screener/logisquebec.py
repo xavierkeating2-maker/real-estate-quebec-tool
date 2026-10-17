@@ -57,11 +57,13 @@ def _fetch(client: httpx.Client, url: str, *, use_cache: bool = True,
 
 def _apartment_urls(client: httpx.Client) -> list[str]:
     """Collecte tous les URLs d'appartements depuis les sitemaps (sans throttle)."""
-    idx = _fetch(client, SITEMAP_INDEX, throttle=False)
+    # Sitemaps TOUJOURS live : en cache, aucun nouveau logement n'était
+    # découvert après le premier fetch (fiches détail, elles, restent en cache).
+    idx = _fetch(client, SITEMAP_INDEX, throttle=False, use_cache=False)
     sub_sitemaps = re.findall(r"<loc>([^<]+)</loc>", idx)
     urls: list[str] = []
     for sm in sub_sitemaps:
-        body = _fetch(client, sm, throttle=False)
+        body = _fetch(client, sm, throttle=False, use_cache=False)
         for loc in re.findall(r"<loc>([^<]+)</loc>", body):
             if "appartement-a-louer-" in loc and re.search(r"-l\d+$", loc):
                 urls.append(loc)

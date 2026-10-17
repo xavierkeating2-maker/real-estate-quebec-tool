@@ -1,6 +1,7 @@
 """Lookup des loyers du marche par cohorte (ville canonique, chambres)."""
 import re
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from statistics import median
 
 from .cities import normalize_city
@@ -10,6 +11,14 @@ from .geo import haversine_km
 # à ≤ NEIGHBOR_RADIUS_KM), la plus proche d'abord, jusqu'à min_samples.
 # Ex. Sainte-Thérèse 2 ch : 1 comparable → + Blainville / Rosemère / Boisbriand.
 NEIGHBOR_RADIUS_KM = 15.0
+# Les comparables ne sont jamais supprimés (historique), mais seuls ceux vus
+# dans les 365 derniers jours comptent : `fetched_at` est restampé à chaque
+# fois que l'annonce est revue, c'est donc « dernière fois vue en ligne ».
+COMPS_MAX_AGE_DAYS = 365
+
+
+def _comps_cutoff() -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=COMPS_MAX_AGE_DAYS)).isoformat()
 _MIN_LISTINGS_FOR_CENTROID = 3
 
 
@@ -50,8 +59,9 @@ def estimate_monthly_rent(
         return None, 0
     rows = conn.execute(
         "SELECT monthly_rent FROM rent_comps "
-        "WHERE city = ? AND bedrooms = ? AND monthly_rent IS NOT NULL",
-        (canon, bedrooms),
+        "WHERE city = ? AND bedrooms = ? AND monthly_rent IS NOT NULL "
+        "AND fetched_at >= ?",
+        (canon, bedrooms, _comps_cutoff()),
     ).fetchall()
     rents = sorted(r[0] for r in rows)
     n = len(rents)
@@ -97,8 +107,9 @@ def neighbor_cities(
 def _rents(conn: sqlite3.Connection, canon: str, bedrooms: int) -> list[float]:
     return [r[0] for r in conn.execute(
         "SELECT monthly_rent FROM rent_comps "
-        "WHERE city = ? AND bedrooms = ? AND monthly_rent IS NOT NULL",
-        (canon, bedrooms),
+        "WHERE city = ? AND bedrooms = ? AND monthly_rent IS NOT NULL "
+        "AND fetched_at >= ?",
+        (canon, bedrooms, _comps_cutoff()),
     )]
 
 

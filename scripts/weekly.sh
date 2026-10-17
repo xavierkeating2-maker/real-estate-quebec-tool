@@ -71,9 +71,9 @@ run_step() {
     fi
 }
 
-run_step rents "$QCS" rents fetch --source kijiji
+# Kijiji rent comps moved to the nightly (15 pages/night) on 2026-10-17.
 # Secondary-market cohorts: auto-target in-radius cities with <5 comps and fill
-# them from LogisQuébec (Kijiji above is province-wide and starves small towns,
+# them from LogisQuébec (Kijiji is province-wide and starves small towns,
 # where our actual passers are). Self-maintaining via --target-gaps.
 run_step rents-gaps "$QCS" rents fetch --source logisquebec --target-gaps --max-listings 300
 run_step schl  "$QCS" schl refresh --force

@@ -80,9 +80,16 @@ def _extract_apollo(html: str) -> dict | None:
 
 # Patterns pour extraire la taille du logement depuis le titre / description.
 # Ordre: half-notation (4 1/2, 4½, 4.5) avant "X chambre/bedroom".
-_HALF_RE = re.compile(r"(?<!\d)([2-8])\s*(?:1\s*/\s*2|½|\.5)\s*(?!\d)")
-_BR_RE = re.compile(r"\b(\d)\s*(?:chambre|bedroom|bdrm|br|cc)\b", re.I)
-_STUDIO_RE = re.compile(r"\b(studio|bachelor)\b", re.I)
+_HALF_RE = re.compile(
+    r"(?<!\d)([2-8])\s*-?\s*(?:1\s*/\s*2|½|\.5|et\s+demi)\s*(?!\d)", re.I
+)
+_BR_RE = re.compile(
+    r"\b(\d|one|two|three|four|une|deux|trois|quatre)\s*-?\s*"
+    r"(?:chambres?|bedrooms?|bdrms?|br|cc)\b", re.I,
+)
+_BR_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4,
+             "une": 1, "deux": 2, "trois": 3, "quatre": 4}
+_STUDIO_RE = re.compile(r"\b(studios?|bachelors?)\b", re.I)
 
 
 def _parse_size(text: str) -> tuple[str | None, int | None]:
@@ -95,7 +102,8 @@ def _parse_size(text: str) -> tuple[str | None, int | None]:
         return f"{halves} 1/2", _HALVES_TO_BR.get(halves)
     m = _BR_RE.search(text)
     if m:
-        br = int(m.group(1))
+        g = m.group(1).lower()
+        br = int(g) if g.isdigit() else _BR_WORDS[g]
         return f"{br} ch", br
     if _STUDIO_RE.search(text):
         return "studio", 0
@@ -166,7 +174,9 @@ def crawl_rent_comps(max_pages: int = 1) -> Iterator[RentComp]:
         for page in range(1, max_pages + 1):
             url = _page_url(page)
             try:
-                html = _fetch(c, url)
+                # Pages de résultats TOUJOURS live : en cache depuis 2026-06-19,
+                # le fetch hebdo relisait les mêmes ~140 annonces de juin.
+                html = _fetch(c, url, use_cache=False)
             except Exception as e:
                 print(f"[kijiji] echec page {page}: {e}")
                 continue

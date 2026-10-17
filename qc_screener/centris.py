@@ -210,6 +210,32 @@ def _decode(s: str) -> str:
     return html.unescape(s)
 
 
+_EVAL_SECTION_RE = re.compile(
+    r"valuation municipale(?:\s*\((\d{4})\))?\s*</h4>([\s\S]{0,4000}?)</table>"
+)
+_EVAL_ROW_RE = re.compile(
+    r'<tr class="financial-details-table__row([^"]*)">\s*'
+    r'<td class="financial-details-table__label">\s*([^<]+?)\s*</td>\s*'
+    r'<td class="financial-details-table__value">\s*([^<]+?)\s*</td>'
+)
+
+
+def _eval_bem(html_text: str) -> tuple[dict[str, float], int | None]:
+    """Nouveau markup BEM (2026) de la table « Évaluation municipale (AAAA) » :
+    ({"Terrain"|"Bâtiment"|"Total": $}, année du rôle). L'ancien markup
+    (`financial-details-table-total`) ne matchait plus — même migration que
+    les taxes en 2026-08 — d'où ~12 % seulement de couverture."""
+    m = _EVAL_SECTION_RE.search(_decode(html_text))
+    if not m:
+        return {}, None
+    rows: dict[str, float] = {}
+    for mod, label, value in _EVAL_ROW_RE.findall(m.group(2)):
+        amount = _parse_money(value)
+        if amount:
+            rows["Total" if "--total" in mod else label] = amount
+    return rows, int(m.group(1)) if m.group(1) else None
+
+
 def _eval_total(html_text: str) -> float | None:
     """Extrait le Total de la table Évaluation municipale."""
     m = re.search(
@@ -344,9 +370,12 @@ def parse_detail(url: str, page_html: str) -> Listing:
         revenue = None
 
     # Eval municipale (Total + breakdown Terrain/Bâtiment)
-    eval_total = _eval_total(page_html)
-    eval_land = _eval_part(page_html, "Terrain")
-    eval_building = _eval_part(page_html, "Bâtiment")
+    bem_eval, eval_year = _eval_bem(page_html)
+    eval_total = bem_eval.get("Total") or _eval_total(page_html)
+    eval_land = bem_eval.get("Terrain") or _eval_part(page_html, "Terrain")
+    eval_building = bem_eval.get("Bâtiment") or _eval_part(page_html, "Bâtiment")
+    if not eval_total and eval_land and eval_building:
+        eval_total = eval_land + eval_building
 
     # Taxes annuelles (nouveau markup BEM, fallback ancien)
     municipal_tax, school_tax = _taxes(page_html)
@@ -421,6 +450,7 @@ def parse_detail(url: str, page_html: str) -> Listing:
         lon=lon,
         eval_land=eval_land,
         eval_building=eval_building,
+        evaluation_year=eval_year,
         municipal_tax=municipal_tax,
         school_tax=school_tax,
         declared_expenses=declared_expenses,

@@ -70,6 +70,10 @@ run_step() {
 
 run_step crawl   "$QCS" crawl --source all --full
 run_step prune   "$QCS" prune --days 7
+# Rent comps: the 15 newest Kijiji result pages (~690 rentals, ~1 min) every
+# night — results are newest-first, so a weekly 3-page pull missed almost all
+# ads. Comps are kept (INSERT OR REPLACE); market.py only counts the last 365 d.
+run_step rents   "$QCS" rents fetch --source kijiji --max-pages 15
 # Cap new LLM extractions per night at 400 (~$1.10 max on Haiku @ ~$0.0027/call).
 # Normal churn is ~20-50 new listings/night, so this only bites on a runaway
 # (e.g. a prompt-version bump that invalidates the whole cache) — a hard spend

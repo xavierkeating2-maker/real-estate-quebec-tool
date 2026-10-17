@@ -1,4 +1,8 @@
-"""Backfill unique — récupère taxes + dépenses déclarées Centris depuis le cache.
+"""Backfill — récupère taxes, dépenses déclarées et évaluation municipale
+Centris depuis le cache.
+
+2026-10-17 : l'évaluation municipale avait le même problème de markup BEM
+(`financial-details-table__row--total`) : 59 / 5 261 fiches actives seulement.
 
 Contexte : `_tax_yearly` ne matchait que l'ANCIEN markup Centris
 (`financial-details-table-yearly`). Centris a migré vers une structure BEM
@@ -40,6 +44,8 @@ def main() -> int:
 
     if not args.dry_run:
         bak = DB_PATH.with_suffix(f".db.bak-{date.today():%Y%m%d}-financials")
+        if bak.exists():
+            bak = bak.with_name(bak.name + "-2")
         shutil.copy2(DB_PATH, bak)
         print(f"Sauvegarde: {bak}")
 
@@ -49,7 +55,7 @@ def main() -> int:
     ).fetchall()
     print(f"{len(rows)} fiches Centris à re-parser depuis le cache")
 
-    n_parsed = n_tax_new = n_dep = n_updated = n_no_cache = n_desc = 0
+    n_parsed = n_tax_new = n_dep = n_updated = n_no_cache = n_desc = n_eval = 0
     for source_id, payload in rows:
         try:
             old = Listing.model_validate_json(payload)
@@ -79,6 +85,14 @@ def main() -> int:
         # (ou differe). Prerequis pour l'extraction LLM (revenue_basis/flags).
         if new.description and new.description != old.description:
             updates["description"] = new.description
+        # Évaluation municipale (+ terrain/bâtiment, année du rôle) : jamais
+        # écrasée par None.
+        for f in ("municipal_evaluation", "eval_land", "eval_building", "evaluation_year"):
+            v = getattr(new, f)
+            if v is not None and v != getattr(old, f):
+                updates[f] = v
+        if old.municipal_evaluation is None and new.municipal_evaluation is not None:
+            n_eval += 1
 
         if (old.municipal_tax is None and new.municipal_tax is not None) or (
             old.school_tax is None and new.school_tax is not None
@@ -107,6 +121,7 @@ def main() -> int:
     print(f"taxes nouvellement récupérées={n_tax_new}")
     print(f"fiches avec dépenses déclarées={n_dep}")
     print(f"descriptions récupérées={n_desc}")
+    print(f"évaluations municipales récupérées={n_eval}")
     print(f"payloads {'à mettre à jour' if args.dry_run else 'mis à jour'}={n_updated}")
     if args.dry_run:
         print("(dry-run — rien écrit)")

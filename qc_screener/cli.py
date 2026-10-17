@@ -34,7 +34,9 @@ console = Console()
 DEFAULT_DB = Path("data/screener.db")
 
 
-FULL_CRAWL_MAX_PAGES = 200  # sentinelle — chaque source s'arrete auto sur page vide
+FULL_CRAWL_MAX_PAGES = 400  # sentinelle — chaque source s'arrete auto sur page vide
+# (200 coupait Centris a 4 000 fiches sur ~5 030 : ~1 000 annonces non vues
+# chaque nuit, dont certaines retirees a tort apres 7 jours.)
 
 
 @app.command()

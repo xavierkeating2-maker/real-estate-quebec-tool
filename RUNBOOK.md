@@ -31,7 +31,7 @@ Several independent pipelines feed the tool; each has its own cadence. **Most ar
 |---|-------------------------|-----------------------------------------------------------------------------|--------------------------------------|------------------|
 | A | Listings — quick        | `crawl --source all --max-pages 20`                                         | On demand                             | ~5 min           |
 | A′| Listings — full walk ⭐ | `crawl --source all --full`                                                 | **Automated nightly** (§11)          | ~20 min          |
-| B | Rent comps — Kijiji     | `rents fetch --source kijiji --max-pages 15 && rents renormalize`           | **Automated weekly** (§11, Sun)      | ~1 min           |
+| B | Rent comps — Kijiji     | `rents fetch --source kijiji --max-pages 15 && rents renormalize`           | **Automated nightly** (15 pages, live) | ~1 min           |
 | B′| Rent comps — LogisQC    | `rents fetch --source logisquebec --max-listings 250 && rents renormalize`  | Monthly (manual — slow)              | ~12 min          |
 | C | Registre foncier        | `macro refresh --force`                                                     | **Automated weekly** (§11, Sun)      | ~30 s            |
 | D | SCHL / StatCan          | `schl refresh --force`                                                      | **Automated weekly** (§11, Sun)      | ~30 s            |
