@@ -27,7 +27,7 @@ from qc_screener.geo import haversine_km
 from qc_screener.lepine import compute_metrics, screen, vacancy_for
 from qc_screener.market import city_centroids, default_unit_mix, estimate_market_revenue
 from qc_screener.models import Listing
-from qc_screener import regions as regions_mod, registre_foncier, schl, twins, valuation
+from qc_screener import history, regions as regions_mod, registre_foncier, schl, twins, valuation
 
 DB_PATH = Path("data/screener.db")
 
@@ -163,7 +163,10 @@ def _load_listings(crit: LepineCriteria) -> pd.DataFrame:
             "url": str(L.url),
             "title": L.title,
             "city": L.city,
-            "region": L.region,
+            # Région administrative normalisée : les sources écrivent « montreal »,
+            # « Montréal (Île) », « monteregie-rive-sud-montreal »… — sans ça une
+            # même région se fragmente en plusieurs cohortes.
+            "region": regions_mod.normalize_region(L.region, L.city) or L.region,
             "units": L.units,
             "year_built": L.year_built,
             "asking_price": L.asking_price,
@@ -245,6 +248,84 @@ def _load_listings(crit: LepineCriteria) -> pd.DataFrame:
     if df.empty:
         return df
     df = _attach_fundamental_value(df)
+    df = _attach_history(df)
+    return df
+
+
+# Une baisse < 0,5 % est du bruit d'arrondi (ex. 399 900 → 399 000), pas une
+# vraie baisse de prix.
+CUT_THRESHOLD = -0.005
+HISTORY_MIN_N = 8
+
+
+def _attach_history(df: pd.DataFrame) -> pd.DataFrame:
+    """Historique des prix demandés (`history`) + benchmarks de négociation de
+    la cohorte région × taille :
+
+    - days_listed / days_truncated : jours en ligne (≥ si vue dès le 1er crawl)
+    - change_pct : prix actuel (dernier connu si retirée) / 1er prix vu − 1
+    - price_reliable : dernier prix suivi en live (cf. history.py)
+    - coh_cut_share / coh_median_cut / coh_median_days : sur les annonces
+      fiables de la cohorte (actives + retirées), hors usage mixte
+    - target_price / nego_room : 1er prix × (1 + baisse médiane de la cohorte),
+      et l'écart restant vs le prix actuel (≤ 0) — actives seulement
+    """
+    stats = pd.DataFrame(history.listing_price_stats(get_conn(str(DB_PATH))))
+    if stats.empty:
+        return df
+    df = df.merge(stats, on=["source", "source_id"], how="left")
+    now = pd.Timestamp.now(tz="UTC")
+    first = pd.to_datetime(df["first_seen"], utc=True, errors="coerce", format="ISO8601")
+    posted = pd.to_datetime(df["date_posted"], utc=True, errors="coerce", format="ISO8601")
+    start = posted.where(posted.notna() & (posted < first), first)
+    last = pd.to_datetime(df["last_seen_at"], utc=True, errors="coerce", format="ISO8601")
+    end = last.where(~df["is_active"].astype(bool), now)
+    df["days_listed"] = (end - start).dt.days
+    df["days_truncated"] = posted.isna() & (
+        first <= pd.Timestamp(history.FIRST_CRAWL_DATE, tz="UTC") + pd.Timedelta(days=1)
+    )
+    current = df["asking_price"].where(df["is_active"].astype(bool), df["last_price"])
+    df["change_pct"] = current / df["first_price"] - 1
+    df["price_reliable"] = [
+        history.price_reliable(src, bool(act), ls)
+        for src, act, ls in zip(df["source"], df["is_active"], df["last_seen_at"])
+    ]
+
+    pool = df[df["price_reliable"] & df["change_pct"].notna()
+              & ~df["is_mixed_use"].fillna(False)]
+
+    def _bench(sub: pd.DataFrame) -> dict:
+        cuts = sub.loc[sub["change_pct"] < CUT_THRESHOLD, "change_pct"]
+        return {
+            "n": len(sub),
+            "cut_share": len(cuts) / len(sub) if len(sub) else None,
+            "median_cut": cuts.median() if len(cuts) >= 3 else None,
+            "n_cuts": len(cuts),
+            "median_days": sub.loc[sub["is_active"].astype(bool), "days_listed"].median(),
+        }
+
+    by_cohort = {k: _bench(g) for k, g in pool.groupby(["region", "unit_bucket"])}
+    by_region = {k: _bench(g) for k, g in pool.groupby("region")}
+    province = _bench(pool)
+
+    def _for(region, bucket) -> tuple[dict, str]:
+        b = by_cohort.get((region, bucket))
+        if b and b["n_cuts"] >= HISTORY_MIN_N:
+            return b, "cohorte"
+        b = by_region.get(region)
+        if b and b["n_cuts"] >= HISTORY_MIN_N:
+            return b, "région"
+        return province, "province"
+
+    rows = [_for(r, u) for r, u in zip(df["region"], df["unit_bucket"])]
+    df["coh_level"] = [lvl for _, lvl in rows]
+    df["coh_cut_share"] = [b["cut_share"] for b, _ in rows]
+    df["coh_median_cut"] = [b["median_cut"] for b, _ in rows]
+    df["coh_n_cuts"] = [b["n_cuts"] for b, _ in rows]
+    df["coh_median_days"] = [b["median_days"] for b, _ in rows]
+    df["target_price"] = df["first_price"] * (1 + df["coh_median_cut"])
+    room = (df["target_price"] / df["asking_price"] - 1).clip(upper=0)
+    df["nego_room"] = room.where(df["is_active"].astype(bool))
     return df
 
 
@@ -497,14 +578,71 @@ def filter_by_distance(df: pd.DataFrame) -> pd.DataFrame:
     return df[mask].copy()
 
 
+def _days_label(days, truncated) -> str:
+    if days is None or pd.isna(days):
+        return "—"
+    return f"{'≥ ' if truncated else ''}{int(days)} j"
+
+
+def _history_panel(row) -> None:
+    """Analyseur : jours en ligne, baisses déjà faites et marge de négociation
+    typique de la cohorte (prix demandés — pas des prix de vente)."""
+    if pd.isna(row.get("first_price")):
+        return
+    med_cut = row.get("coh_median_cut")
+    lvl = {"cohorte": f"{row.get('region')} · {row.get('unit_bucket')} lgt",
+           "région": f"{row.get('region')} (toutes tailles)",
+           "province": "Québec (toutes)"}.get(row.get("coh_level"), "—")
+    with st.expander("💬 Historique & négociation", expanded=True):
+        h1, h2, h3, h4 = st.columns(4)
+        coh_days = row.get("coh_median_days")
+        h1.metric(
+            "En ligne depuis", _days_label(row.get("days_listed"), row.get("days_truncated")),
+            help="Depuis la 1re fois vue (≥ : déjà en ligne à notre 1er crawl, 2026-06-21)"
+                 + (f". Médiane des actives de la cohorte : {int(coh_days)} j."
+                    if pd.notna(coh_days) else "."),
+        )
+        chg = row.get("change_pct")
+        n_cuts = int(row.get("n_cuts") or 0)
+        h2.metric(
+            "Depuis le 1er prix vu", fmt_pct(chg) if pd.notna(chg) else "—",
+            help=f"1er prix vu {fmt_money(row.get('first_price'))} → actuel "
+                 f"{fmt_money(row.get('asking_price'))} · {n_cuts} baisse(s) enregistrée(s).",
+        )
+        share = row.get("coh_cut_share")
+        h3.metric(
+            "Baisse typique (cohorte)", fmt_pct(med_cut) if pd.notna(med_cut) else "—",
+            help=f"Médiane des baisses (1er prix → actuel ou dernier) parmi les annonces "
+                 f"de « {lvl} » qui ont baissé (n={int(row.get('coh_n_cuts') or 0)}); "
+                 + (f"{share:.0%} des annonces suivies ont baissé. " if pd.notna(share) else "")
+                 + "Prix suivis en live depuis le 2026-10-13 (ProprioDirect : toujours).",
+        )
+        tgt, room = row.get("target_price"), row.get("nego_room")
+        h4.metric(
+            "Prix cible (négo)", fmt_money(tgt) if pd.notna(tgt) else "—",
+            delta=(f"{room:+.1%} vs demandé" if pd.notna(room) and room < 0
+                   else ("déjà sous la baisse typique" if pd.notna(room) else None)),
+            delta_color="off",
+            help="1er prix vu × (1 + baisse typique de la cohorte). Point de départ "
+                 "de négociation, pas une valeur : les prix de vente réels ne sont pas "
+                 "dans nos données.",
+        )
+        st.caption(
+            f"Cohorte : {lvl}. Prix **demandés** seulement — une annonce retirée n'est "
+            "pas forcément vendue (expirée, retirée, relistée). Échantillon encore mince : "
+            "les baisses ne sont suivies fiablement que depuis le 2026-10-13."
+        )
+
+
 # ─────────────────────────────  Tabs  ─────────────────────────────
 
 
-tab_apercu, tab_annonces, tab_carte, tab_aubaines, tab_analyse, tab_loyers, tab_macro, tab_methode = st.tabs([
+tab_apercu, tab_annonces, tab_carte, tab_aubaines, tab_historique, tab_analyse, tab_loyers, tab_macro, tab_methode = st.tabs([
     "🏠 Aperçu",
     "🔍 Annonces",
     "🗺️ Carte",
     "💎 Aubaines",
+    "📉 Historique",
     "📊 Analyseur de deal",
     "🏘️ Loyers",
     "📡 Signal régional",
@@ -629,7 +767,8 @@ with tab_annonces:
     view = view.assign(situation=view.apply(_situation, axis=1))
     cols = [
         "source", "source_id", "city", "distance_km", "units", "year_built",
-        "asking_price", "drop_pct", "municipal_evaluation", "price_to_eval",
+        "asking_price", "drop_pct", "days_listed", "change_pct", "nego_room",
+        "municipal_evaluation", "price_to_eval",
         "annual_gross_revenue", "mrb", "market_revenue", "mrb_market", "market_note",
         "implied_cap", "grounded_cap", "val_vs_price",
         "cf_per_door_month",
@@ -646,6 +785,20 @@ with tab_annonces:
                 format="↓ %.1f%%",
                 help="Baisse en % vs le prix observe precedemment (30 derniers jours). Vide = pas de baisse.",
             ),
+            "days_listed": st.column_config.NumberColumn(
+                "Jours en ligne", format="%d",
+                help="Depuis la 1re fois vue. Un minimum pour les annonces déjà en "
+                     "ligne à notre 1er crawl (2026-06-21)."),
+            "change_pct": st.column_config.NumberColumn(
+                "Δ depuis 1er prix", format="percent",
+                help="Prix actuel / 1er prix vu − 1. Baisses suivies fiablement "
+                     "depuis le 2026-10-13."),
+            "nego_room": st.column_config.NumberColumn(
+                "Marge négo", format="percent",
+                help="Écart entre le prix actuel et le prix cible : 1er prix × (1 + "
+                     "baisse médiane des annonces de la cohorte région × taille qui "
+                     "ont baissé). 0 % = déjà au niveau de la baisse typique. Prix "
+                     "demandés, pas de vente."),
             "municipal_evaluation": st.column_config.NumberColumn("Éval", format="%.0f $"),
             "annual_gross_revenue": st.column_config.NumberColumn("Revenus an.", format="%.0f $"),
             "price_to_eval": st.column_config.NumberColumn("Prix/éval", format="%.2f"),
@@ -887,6 +1040,111 @@ with tab_aubaines:
     )
 
 
+# ─────────────────────────────  Historique  ─────────────────────────────
+
+
+with tab_historique:
+    st.header("Historique des prix demandés — baisses, délais, retraits")
+    st.caption(
+        "Prix **demandés**, pas de vente. Une annonce retirée n'est pas forcément "
+        "vendue (expirée, retirée, relistée ailleurs). Les baisses ne sont suivies "
+        "fiablement que depuis le **2026-10-13** (ProprioDirect : depuis toujours) — "
+        "les retraits plus anciens n'ont qu'un 1er prix fiable. Les jours « ≥ » "
+        "signifient : déjà en ligne à notre 1er crawl (2026-06-21)."
+    )
+    hall = load_listings()
+    if include_no_coords:
+        geo_mask = hall["distance_km"].isna() | (hall["distance_km"] <= max_km)
+    else:
+        geo_mask = hall["distance_km"].notna() & (hall["distance_km"] <= max_km)
+    hdf = hall[geo_mask & hall["first_price"].notna()
+               & ~hall["is_mixed_use"].fillna(False)].copy()
+    hdf["status_txt"] = hdf["is_active"].map({True: "active", False: "retirée"})
+    reliable = hdf[hdf["price_reliable"] & hdf["change_pct"].notna()]
+
+    c1, c2, c3, c4 = st.columns(4)
+    act = reliable[reliable["is_active"]]
+    gone = reliable[~reliable["is_active"]]
+    c1.metric("Actives suivies", f"{len(act):,}")
+    c2.metric("Ont baissé (actives)",
+              f"{(act['change_pct'] < CUT_THRESHOLD).mean():.0%}" if len(act) else "—")
+    cut_act = act.loc[act["change_pct"] < CUT_THRESHOLD, "change_pct"]
+    c3.metric("Baisse médiane (si baisse)",
+              fmt_pct(cut_act.median()) if len(cut_act) else "—")
+    c4.metric("Retirées au prix fiable", f"{len(gone):,}",
+              help=f"Sur {int((~hdf['is_active']).sum()):,} retirées dans le rayon.")
+
+    st.subheader("Par cohorte (région × taille)")
+    def _cohort_row(g: pd.DataFrame) -> pd.Series:
+        a, r = g[g["is_active"]], g[~g["is_active"]]
+        cuts = g.loc[g["change_pct"] < CUT_THRESHOLD, "change_pct"]
+        return pd.Series({
+            "actives": len(a),
+            "pct_baisse": (a["change_pct"] < CUT_THRESHOLD).mean() if len(a) else None,
+            "baisse_mediane": cuts.median() if len(cuts) >= 3 else None,
+            "n_baisses": len(cuts),
+            "jours_medians_actives": a["days_listed"].median() if len(a) else None,
+            "retirees": len(r),
+            "jours_medians_retirees": r["days_listed"].median() if len(r) else None,
+            "variation_mediane_retirees": r["change_pct"].median() if len(r) else None,
+        })
+    by = (reliable.groupby(["region", "unit_bucket"]).apply(_cohort_row, include_groups=False)
+          .reset_index().sort_values("actives", ascending=False))
+    st.dataframe(
+        by,
+        column_config={
+            "region": "Région", "unit_bucket": "Logements",
+            "actives": st.column_config.NumberColumn("Actives", format="%d"),
+            "pct_baisse": st.column_config.NumberColumn("% actives ayant baissé", format="percent"),
+            "baisse_mediane": st.column_config.NumberColumn(
+                "Baisse médiane", format="percent",
+                help="Parmi les annonces (actives + retirées) qui ont baissé; vide si < 3."),
+            "n_baisses": st.column_config.NumberColumn("n baisses", format="%d"),
+            "jours_medians_actives": st.column_config.NumberColumn("Jours en ligne (actives)", format="%.0f"),
+            "retirees": st.column_config.NumberColumn("Retirées fiables", format="%d"),
+            "jours_medians_retirees": st.column_config.NumberColumn("Jours avant retrait", format="%.0f"),
+            "variation_mediane_retirees": st.column_config.NumberColumn(
+                "Variation au retrait", format="percent",
+                help="1er prix vu → dernier prix avant retrait (médiane)."),
+        },
+        hide_index=True, use_container_width=True,
+    )
+
+    hist_cols = ["source_id", "city", "units", "status_txt", "first_price", "asking_price",
+                 "last_price", "change_pct", "n_cuts", "days_listed", "days_truncated",
+                 "last_seen_at", "mrb", "price_reliable", "url"]
+    hist_cfg = {
+        "url": st.column_config.LinkColumn("URL"),
+        "status_txt": "Statut",
+        "first_price": st.column_config.NumberColumn("1er prix vu", format="%.0f $"),
+        "asking_price": st.column_config.NumberColumn("Prix actuel", format="%.0f $"),
+        "last_price": st.column_config.NumberColumn("Dernier prix suivi", format="%.0f $"),
+        "change_pct": st.column_config.NumberColumn("Variation", format="percent"),
+        "n_cuts": st.column_config.NumberColumn("Baisses", format="%d"),
+        "days_listed": st.column_config.NumberColumn("Jours en ligne", format="%d"),
+        "days_truncated": st.column_config.CheckboxColumn(
+            "≥", help="Déjà en ligne à notre 1er crawl : jours = minimum."),
+        "last_seen_at": st.column_config.DatetimeColumn("Vue la dernière fois", format="YYYY-MM-DD"),
+        "mrb": st.column_config.NumberColumn("MRB annoncé", format="%.1f"),
+        "price_reliable": st.column_config.CheckboxColumn("Prix fiable"),
+    }
+
+    st.subheader("Actives qui ont le plus baissé — vendeurs motivés ?")
+    movers = hdf[hdf["is_active"] & (hdf["change_pct"] < CUT_THRESHOLD)].sort_values("change_pct")
+    st.dataframe(movers[hist_cols].head(100), column_config=hist_cfg,
+                 hide_index=True, use_container_width=True)
+
+    st.subheader("Annonces retirées")
+    only_rel = st.checkbox("Seulement celles au dernier prix fiable", value=True,
+                           key="hist_only_reliable")
+    gone_view = hdf[~hdf["is_active"]]
+    if only_rel:
+        gone_view = gone_view[gone_view["price_reliable"]]
+    st.caption(f"{len(gone_view):,} annonces retirées dans le rayon.")
+    st.dataframe(gone_view.sort_values("last_seen_at", ascending=False)[hist_cols],
+                 column_config=hist_cfg, hide_index=True, use_container_width=True)
+
+
 # ─────────────────────────────  Analyseur  ─────────────────────────────
 
 
@@ -945,6 +1203,9 @@ with tab_analyse:
                 "(durée, taux, risque de vacance) et ne te fie pas aux chiffres "
                 "résidentiels par porte. Exclu des cohortes de valorisation."
             )
+
+        # Historique & négociation : où en est cette annonce vs sa cohorte.
+        _history_panel(listing_row)
 
         # Panneau historique de prix (si >1 point observe)
         ph = load_price_history(listing_row["source"], sid)
