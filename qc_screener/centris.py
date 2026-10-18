@@ -43,6 +43,10 @@ BASE = "https://www.centris.ca"
 SEARCH_URL = f"{BASE}/fr/plex~a-vendre"
 INSCRIPTIONS_API = f"{BASE}/Property/GetInscriptions"
 PAGE_SIZE = 20
+# Centris ne sert que les 5 000 premiers résultats d'une recherche (page 251 →
+# HTTP 500). Au-delà, on parcourt par prix croissant jusqu'au plafond, puis par
+# prix décroissant pour le reste (les plus chers).
+MAX_RESULTS = 5000
 
 # Specification du filtre (gzip+base64 decode du parametre q sur la page).
 SEARCH_QUERY: dict = {
@@ -124,7 +128,8 @@ def _prime_session(client: httpx.Client) -> tuple[int, int]:
     return sort_seed, count
 
 
-def _fetch_search_page(client: httpx.Client, page: int, sort_seed: int) -> str:
+def _fetch_search_page(client: httpx.Client, page: int, sort_seed: int,
+                       sort: str = "None") -> str:
     """Recupere la liste d'annonces de la page N via l'API XHR.
 
     Retourne le fragment HTML (chaine vide si echec)."""
@@ -133,7 +138,7 @@ def _fetch_search_page(client: httpx.Client, page: int, sort_seed: int) -> str:
         "mode": "Result",
         "searchView": "Thumbnail",
         "sortSeed": sort_seed,
-        "sort": "None",
+        "sort": sort,
         "pageSize": PAGE_SIZE,
         "page": page,
         "query": SEARCH_QUERY,
@@ -475,24 +480,23 @@ def crawl_listings(
     def _over_budget() -> bool:
         return bool(time_budget_s) and (time.monotonic() - start) > time_budget_s
 
-    refetched = 0
-    ttl = TtlRefresher("centris")
-    with _client() as c:
-        sort_seed, total = _prime_session(c)
-        for page in range(1, max_pages + 1):
+    def _walk(c: httpx.Client, sort: str, n_pages: int) -> Iterator[Listing]:
+        nonlocal refetched
+        for page in range(1, n_pages + 1):
             if _over_budget():
                 mins = time_budget_s / 60
                 print(f"[centris] budget temps ({mins:.0f}min) depasse a la page "
                       f"{page} — arret de la pagination (crawl partiel).")
                 return
-            fragment = _fetch_search_page(c, page, sort_seed)
-            if not fragment:
-                break
-            urls = _extract_listing_urls(fragment)
+            fragment = _fetch_search_page(c, page, sort_seed, sort)
+            urls = _extract_listing_urls(fragment) if fragment else []
             if not urls:
                 break
             card_prices = _extract_card_prices(fragment)
             for path in urls:
+                if path in seen:
+                    continue
+                seen.add(path)
                 if _over_budget():
                     mins = time_budget_s / 60
                     print(f"[centris] budget temps ({mins:.0f}min) depasse en page "
@@ -522,6 +526,23 @@ def crawl_listings(
                     yield listing
                 except Exception as e:
                     print(f"[centris] parse echec {full}: {e}")
+
+
+    refetched = 0
+    ttl = TtlRefresher("centris")
+    with _client() as c:
+        sort_seed, total = _prime_session(c)
+        cap_pages = MAX_RESULTS // PAGE_SIZE
+        if total > MAX_RESULTS:
+            extra = -(-(total - MAX_RESULTS) // PAGE_SIZE) + 2  # marge: annonces ajoutées en cours de walk
+            passes = [("PriceAsc", min(max_pages, cap_pages)), ("PriceDesc", min(max_pages, extra))]
+            print(f"[centris] {total} annonces > plafond {MAX_RESULTS}: walk prix croissant "
+                  f"puis {extra} pages prix décroissant.")
+        else:
+            passes = [("None", min(max_pages, cap_pages))]
+        seen: set[str] = set()
+        for sort, n_pages in passes:
+            yield from _walk(c, sort, n_pages)
 
 
 def dump_html(url: str, path: str | Path) -> Path:
