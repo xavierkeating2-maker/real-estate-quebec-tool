@@ -25,6 +25,7 @@ from pathlib import Path
 import httpx
 
 from .cities import normalize_city
+from .http_retry import send_with_retry
 
 USER_AGENT = "qc-screener/0.1 (personal real-estate research)"
 CACHE_DIR = Path("data/cache/schl")
@@ -87,8 +88,9 @@ def refresh(force: bool = False) -> dict[str, int]:
             if path.exists() and not force:
                 counts[tid] = sum(1 for _ in path.read_text(encoding="utf-8").splitlines())
                 continue
-            wds = c.get(WDS_URL.format(tid=tid)).json()
-            r = c.get(wds["object"])
+            wds = send_with_retry(lambda: c.get(WDS_URL.format(tid=tid)),
+                                  what=f"table {tid}", tag="schl").json()
+            r = send_with_retry(lambda: c.get(wds["object"]), what=f"zip {tid}", tag="schl")
             r.raise_for_status()
             z = zipfile.ZipFile(io.BytesIO(r.content))
             csv_name = next(

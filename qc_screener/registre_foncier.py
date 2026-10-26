@@ -17,6 +17,8 @@ from pathlib import Path
 
 import httpx
 
+from .http_retry import send_with_retry
+
 USER_AGENT = "qc-screener/0.1 (personal real-estate research)"
 CACHE_DIR = Path("data/cache/registre_foncier")
 CKAN_API = "https://www.donneesquebec.ca/recherche/api/3/action"
@@ -84,7 +86,8 @@ def _client() -> httpx.Client:
 
 
 def _resource_url(client: httpx.Client, resource_id: str) -> str:
-    r = client.get(f"{CKAN_API}/resource_show?id={resource_id}")
+    r = send_with_retry(lambda: client.get(f"{CKAN_API}/resource_show?id={resource_id}"),
+                        what=f"resource {resource_id}", tag="macro")
     r.raise_for_status()
     return r.json()["result"]["url"]
 
@@ -95,7 +98,7 @@ def _download_csv(client: httpx.Client, name: str, *, force: bool = False) -> st
     if cache.exists() and not force:
         return cache.read_text(encoding="utf-8")
     url = _resource_url(client, RESOURCES[name])
-    r = client.get(url)
+    r = send_with_retry(lambda: client.get(url), what=url, tag="macro")
     r.raise_for_status()
     cache.write_text(r.text, encoding="utf-8")
     return r.text

@@ -17,6 +17,7 @@ from typing import Iterator
 
 import httpx
 
+from .http_retry import send_with_retry
 from .models import RentComp
 
 USER_AGENT = (
@@ -58,7 +59,7 @@ def _fetch(client: httpx.Client, url: str, *, use_cache: bool = True) -> str:
     if use_cache and cached.exists():
         return cached.read_text(encoding="utf-8")
     time.sleep(THROTTLE_SECONDS)
-    r = client.get(url)
+    r = send_with_retry(lambda: client.get(url), what=url, tag="kijiji")
     r.raise_for_status()
     cached.write_text(r.text, encoding="utf-8")
     return r.text

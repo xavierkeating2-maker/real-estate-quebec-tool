@@ -16,6 +16,7 @@ from typing import Iterator
 
 import httpx
 
+from .http_retry import send_with_retry
 from .models import RentComp
 
 USER_AGENT = "qc-screener/0.1 (personal real-estate research)"
@@ -49,7 +50,7 @@ def _fetch(client: httpx.Client, url: str, *, use_cache: bool = True,
         return cached.read_text(encoding="utf-8")
     if throttle:
         time.sleep(THROTTLE_SECONDS)
-    r = client.get(url)
+    r = send_with_retry(lambda: client.get(url), what=url, tag="logisquebec")
     r.raise_for_status()
     cached.write_text(r.text, encoding="utf-8")
     return r.text
